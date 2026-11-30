@@ -396,6 +396,20 @@ export const api = {
       // 任务级登录凭据（v0.4.8）：密码/TOTP 只进 DB，API 永不回传。
       auth_config: input.authConfig?.enabled ? input.authConfig : undefined,
     }),
+  // 批量建任务（S2）：每行一个目标（描述 | 目标），逐条创建；单条失败不影响其他条目。
+  createTasksBatch: (payload: {
+    items: { description: string; goal?: string; name?: string }[];
+    shared_goal?: string;
+    llm_profile_id?: number;
+    autopilot?: boolean;
+    timeout_seconds?: number;
+  }) =>
+    post<{ items: { index: number; id?: string; error?: string }[]; created: number; total: number }>(
+      "/tasks/batch",
+      payload,
+    ),
+  // 侧栏态势（S2）：低频轮询计数。
+  sidebarStatus: () => get<{ tasks_running: number; proxy_usable: number }>("/sidebar-status"),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),

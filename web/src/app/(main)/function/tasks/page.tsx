@@ -138,6 +138,7 @@ import type {
   TaskStatus,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { BatchCreateDialog } from "./_components/batch-create-dialog";
 
 // fmtBytes renders a human file size for the upload manifest.
 function fmtBytes(n: number): string {
@@ -1065,6 +1066,7 @@ export default function TasksPage() {
                 onChanged={refreshCategoriesAndTasks}
                 onTaskMoved={applyTaskCategoryMove}
               />
+              <BatchCreateDialog onCreated={refreshCategoriesAndTasks} />
               <CreateTaskSheet
                 tasks={tasks}
                 categories={categories}

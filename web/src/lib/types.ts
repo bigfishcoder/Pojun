@@ -3187,4 +3187,35 @@ export interface LLMQuotaTemplateMeta {
 export interface LLMQuotasResponse {
   quotas: LLMQuotaView[];
   templates: LLMQuotaTemplateMeta[];
+
+// ---- WebShell 台账（S2）----
+export interface WebShellRow {
+  id: number;
+  task_id: number;
+  asset_id?: number;
+  name: string;
+  url: string;
+  method: string;
+  encoding: string;
+  kind?: string;
+  host?: string;
+  os?: string;
+  privilege?: string;
+  path?: string;
+  note?: string;
+  finding_id?: number;
+  source?: string;
+  authorized: boolean;
+  created_at?: string;
+  updated_at?: string;
+  last_used_at?: string;
+  last_checked_at?: string;
+  last_error?: string;
+  last_status?: number;
+}
+export interface WebShellStats {
+  alive: number;
+  dead: number;
+  unchecked: number;
+  by_task: Record<string, number>;
 }

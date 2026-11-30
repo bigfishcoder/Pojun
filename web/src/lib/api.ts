@@ -32,6 +32,8 @@ import type {
   Conversation,
   ConvTokenSummary,
   PlanReviewState,
+  WebShellRow,
+  WebShellStats,
   CoverageAssetRefs,
   CoverageGraphData,
   DailyTokenBucket,
@@ -414,6 +416,59 @@ export const api = {
   // 规划纠偏（S2）：任务绑定会话（幂等复用同一条线程）+ 当前计划快照。
   getTaskPlanReview: (taskId: string) => get<PlanReviewState>(`/tasks/${encodeURIComponent(taskId)}/plan-review`),
   startTaskPlanReview: (taskId: string) => post<PlanReviewState>(`/tasks/${encodeURIComponent(taskId)}/plan-review`, {}),
+
+  // ---- WebShell 台账（S2，管理员手工）----
+  webshells: (p?: { q?: string; status?: "alive" | "dead" | "unchecked"; task_id?: number }) => {
+    const q = new URLSearchParams();
+    if (p?.q) q.set("q", p.q);
+    if (p?.status) q.set("status", p.status);
+    if (p?.task_id) q.set("task_id", String(p.task_id));
+    const s = q.toString();
+    return get<{ webshells: WebShellRow[]; stats?: WebShellStats }>(`/webshells${s ? `?${s}` : ""}`);
+  },
+  createWebshell: (payload: {
+    task_id: number;
+    asset_id?: number;
+    name: string;
+    url: string;
+    method?: string;
+    body_template: string;
+    encoding?: "raw" | "base64";
+    kind?: string;
+    host?: string;
+    os?: string;
+    privilege?: string;
+    path?: string;
+    note?: string;
+    finding_id?: number;
+    authorized: boolean;
+  }) => post<{ id: number }>(`/webshells`, payload),
+  deleteWebshell: (id: number) => del<{ ok: boolean }>(`/webshells/${id}`),
+  execWebshell: (id: number, command: string) =>
+    post<{ status: number; body: string; note?: string }>(`/webshells/${id}/exec`, { command }),
+  updateWebshell: (id: number, payload: {
+    name?: string;
+    url?: string;
+    method?: string;
+    body_template?: string;
+    encoding?: "raw" | "base64";
+    kind?: string;
+    host?: string;
+    os?: string;
+    privilege?: string;
+    path?: string;
+    note?: string;
+  }) => put<{ ok: boolean }>(`/webshells/${id}`, payload),
+  probeWebshell: (id: number) =>
+    post<{ id: number; alive: boolean; status: number; error?: string; checked_at?: string }>(`/webshells/${id}/probe`, {}),
+  probeAllWebshells: () =>
+    post<{ items: { id: number; alive: boolean; status?: number; error?: string }[] }>(`/webshells/probe-all`, {}),
+  registerWebshellAsset: (id: number, asset_id: number) =>
+    post<{ ok: boolean; asset_id: number }>(`/webshells/${id}/register-asset`, { asset_id }),
+  webshellAudit: (id: number) =>
+    get<{ audit: { id: number; command: string; status: number; at: string; actor: string }[] }>(
+      `/webshells/${id}/audit`,
+    ),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),

@@ -2085,3 +2085,50 @@ CREATE TABLE IF NOT EXISTS payload_builds (
 );
 CREATE INDEX IF NOT EXISTS idx_payload_builds_task ON payload_builds(task_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_payload_builds_hash ON payload_builds(sha256);
+
+-- ============================================================================
+-- WebShell 台账（S2 下放自内部版 v0.7.5 + v0.10 台账）：仅管理员手工登记与执行；
+-- 必须显式勾选「已授权」并绑定任务；请求模板加密存凭据保险库；每次执行写审计。
+-- Agent 不自动调用这些接口（内部版的 agent 自动入库/执行工具不在本次下放范围）。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS webshells (
+    id BIGSERIAL PRIMARY KEY,
+    task_id BIGINT NOT NULL,
+    asset_id BIGINT NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    method TEXT NOT NULL DEFAULT 'POST',
+    credential_id BIGINT NOT NULL DEFAULT 0,
+    body_template TEXT NOT NULL DEFAULT '',
+    encoding TEXT NOT NULL DEFAULT 'raw', -- raw|base64
+    authorized BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at TIMESTAMPTZ,
+    last_status INTEGER,
+    kind TEXT NOT NULL DEFAULT '',      -- 类型：godzilla/behinder/antSword/自定义…
+    host TEXT NOT NULL DEFAULT '',
+    os TEXT NOT NULL DEFAULT '',
+    privilege TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    finding_id BIGINT NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'manual',
+    updated_at TIMESTAMPTZ,
+    last_checked_at TIMESTAMPTZ,
+    last_error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_webshells_task ON webshells(task_id, id DESC);
+
+-- 每次执行（手工/探活）的审计流水：谁在什么时候对哪条 shell 发了什么命令。
+CREATE TABLE IF NOT EXISTS webshell_audit (
+    id BIGSERIAL PRIMARY KEY,
+    webshell_id BIGINT NOT NULL,
+    task_id BIGINT NOT NULL DEFAULT 0,
+    actor TEXT NOT NULL DEFAULT '',
+    command TEXT NOT NULL,
+    status INTEGER NOT NULL DEFAULT 0,
+    at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_webshell_audit ON webshell_audit(webshell_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_webshell_audit_task ON webshell_audit(task_id);
+>>>>>>> 81443b8 (feat: WebShell 台账（S2 下放 528cc464 + 985ec9a5 + f0435532）)

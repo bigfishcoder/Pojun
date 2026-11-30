@@ -165,6 +165,13 @@ var defaultEnabledTools = []string{
 	"listener_start", "listener_stop",
 	"goal_met",
 	"Write", "Edit", "MultiEdit",
+	// 原生 C2 / Payload Lab（脚本植入体）：开端口 / 生成载荷 / 审批 / 下发命令。
+	// 入集后可被内置 ask 规则「[内置] 原生 C2 监听/载荷/任务」命中转人工确认；
+	// 只读查询工具（c2_sessions 等）不进集，不走审批。
+	"c2_listener_create", "c2_listener_start", "c2_listener_stop",
+	"c2_payload", "c2_session_approve",
+	"c2_task", "c2_task_approve", "c2_task_cancel",
+	"payload_generate",
 }
 
 // New creates an Interceptor backed by d. The rule cache is lazy-loaded on

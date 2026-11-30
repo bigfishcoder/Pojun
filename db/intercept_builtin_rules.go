@@ -534,6 +534,24 @@ var builtinInterceptRules = []builtinRule{
 		timeoutAction:  judgeTimeoutActionAllow,
 		priority:       90,
 	},
+
+	// ── 人工确认：原生 C2（脚本植入体）的能力变更操作 ─────────────────
+	{
+		name:      "[内置] 原生 C2 监听/载荷/任务",
+		seedBatch: "v6",
+		target:    "tool_name",
+		typ:       "regex",
+		pattern:   `^(?:c2_listener_(?:create|start|stop)|c2_payload|c2_session_approve|c2_task|c2_task_(?:approve|cancel)|payload_generate)$`,
+		action:    "ask",
+		class:     classAsk,
+		rationale: "原生 C2 的监听器启停、载荷生成、任务下发与会话/任务审批都是能力边界变更：开本机端口、产出植入体脚本、向已控会话发命令、放行一个植入体。与「启停回连接收器」同理由人工确认；c2_sessions/c2_tasks/c2_events/payload_list/payload_scan 是只读查询，不在本规则内。",
+		message:   "原生 C2 操作会开放端口/生成植入体/下发命令或改变审批状态；请确认授权范围、监听端口与回连基地址",
+		priority:  120,
+
+		timeoutEnabled: true,
+		timeoutSeconds: 180,
+		timeoutAction:  "allow",
+	},
 }
 
 // builtinRulePattern 返回指定内置规则的 pattern。

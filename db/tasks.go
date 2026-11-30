@@ -714,6 +714,18 @@ DELETE FROM assets a USING deletable d WHERE a.id=d.id`, id, expID)
 	if _, err := tx.Exec(`DELETE FROM credentials WHERE task_id=$1`, id); err != nil {
 		return result, err
 	}
+	// Payload Lab 构建历史（无外键）；原生 C2 的 listener 无任务外键也需显式清理，
+	// payload/session/task 由 listener 的 ON DELETE CASCADE 带走。事件按 listener 删，
+	// 避免孤儿。
+	if _, err := tx.Exec(`DELETE FROM payload_builds WHERE task_id=$1`, id); err != nil {
+		return result, err
+	}
+	if _, err := tx.Exec(`DELETE FROM c2_events WHERE listener_id IN (SELECT id FROM c2_listeners WHERE task_id=$1)`, id); err != nil {
+		return result, err
+	}
+	if _, err := tx.Exec(`DELETE FROM c2_listeners WHERE task_id=$1`, id); err != nil {
+		return result, err
+	}
 	if _, err := tx.Exec(`DELETE FROM tasks WHERE id=$1`, id); err != nil {
 		return result, err
 	}

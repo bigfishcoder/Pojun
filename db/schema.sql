@@ -1979,3 +1979,104 @@ ALTER TABLE agent_profile_prompts
 ALTER TABLE agent_profile_prompts
     ADD CONSTRAINT agent_profile_prompts_len_check
     CHECK (char_length(prompt) <= 65535);
+
+-- ── 原生 C2（脚本植入体）：监听器 / 载荷 / 会话 / 任务 / 事件 ────────────────
+-- 公开版审批边界：植入体注册落 pending，管理员批准（approve）才 online；
+-- 拒绝（rejected）是终态。与会话密钥只在内存、心跳过期自动置离线配合，
+-- 保证「拿到会话控制权」这一步永远有人工确认。与旧 listener/access_sessions
+-- 增量共存（本组表不覆盖旧表）。
+CREATE TABLE IF NOT EXISTS c2_listeners (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL,
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('http','tcp')),
+    bind_host   TEXT NOT NULL DEFAULT '127.0.0.1',
+    port        INT  NOT NULL,
+    path_token  TEXT NOT NULL,
+    base_url    TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'stopped',
+    config      JSONB NOT NULL DEFAULT '{}',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    stopped_at  TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_c2_listeners_path ON c2_listeners(path_token);
+CREATE INDEX IF NOT EXISTS idx_c2_listeners_task ON c2_listeners(task_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS c2_payloads (
+    id            BIGSERIAL PRIMARY KEY,
+    listener_id   BIGINT NOT NULL REFERENCES c2_listeners(id) ON DELETE CASCADE,
+    token_hash    TEXT NOT NULL,
+    secret_ref    BIGINT NOT NULL DEFAULT 0, -- 保险库凭据 id（bootstrap secret），不落明文
+    os            TEXT NOT NULL DEFAULT '',
+    format        TEXT NOT NULL DEFAULT 'script',
+    created_by    TEXT NOT NULL DEFAULT 'admin',
+    expires_at    TIMESTAMPTZ,
+    revoked_at    TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_c2_payloads_token ON c2_payloads(token_hash);
+CREATE INDEX IF NOT EXISTS idx_c2_payloads_listener ON c2_payloads(listener_id);
+
+CREATE TABLE IF NOT EXISTS c2_sessions (
+    id            BIGSERIAL PRIMARY KEY,
+    listener_id   BIGINT NOT NULL REFERENCES c2_listeners(id) ON DELETE CASCADE,
+    session_id    TEXT NOT NULL,
+    host          TEXT NOT NULL DEFAULT '',
+    username      TEXT NOT NULL DEFAULT '',
+    os            TEXT NOT NULL DEFAULT '',
+    arch          TEXT NOT NULL DEFAULT '',
+    pid           INT  NOT NULL DEFAULT 0,
+    remote_addr   TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'pending', -- pending/online/offline/rejected
+    first_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    meta          JSONB NOT NULL DEFAULT '{}'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_c2_sessions_sid ON c2_sessions(session_id);
+CREATE INDEX IF NOT EXISTS idx_c2_sessions_listener ON c2_sessions(listener_id, last_seen DESC);
+
+CREATE TABLE IF NOT EXISTS c2_tasks (
+    id                BIGSERIAL PRIMARY KEY,
+    session_id        BIGINT NOT NULL REFERENCES c2_sessions(id) ON DELETE CASCADE,
+    command           TEXT NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'pending', -- pending/delivered/running/done/failed/cancelled
+    approval_status   TEXT NOT NULL DEFAULT 'approved', -- approved/required/rejected
+    output            TEXT NOT NULL DEFAULT '',
+    output_truncated  BOOLEAN NOT NULL DEFAULT false,
+    error             TEXT NOT NULL DEFAULT '',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    started_at        TIMESTAMPTZ,
+    finished_at       TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_c2_tasks_session ON c2_tasks(session_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_c2_tasks_pending ON c2_tasks(session_id, status) WHERE status='pending';
+
+CREATE TABLE IF NOT EXISTS c2_events (
+    id           BIGSERIAL PRIMARY KEY,
+    listener_id  BIGINT NOT NULL DEFAULT 0,
+    session_id   BIGINT NOT NULL DEFAULT 0,
+    level        TEXT NOT NULL DEFAULT 'info',
+    category     TEXT NOT NULL DEFAULT '',
+    message      TEXT NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_c2_events_listener ON c2_events(listener_id, id DESC);
+
+-- ── Payload Lab：模板/编码/哈希/自检结果的构建历史 ──────────────────────────
+-- 产物文件在 data/payloads/ 下，path 存相对路径；平台不执行、不自动投递。
+CREATE TABLE IF NOT EXISTS payload_builds (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL DEFAULT 0,
+    template    TEXT NOT NULL,
+    language    TEXT NOT NULL DEFAULT '',
+    encoders    JSONB NOT NULL DEFAULT '[]',
+    params      JSONB NOT NULL DEFAULT '{}',
+    sha256      TEXT NOT NULL,
+    size        INT  NOT NULL DEFAULT 0,
+    path        TEXT NOT NULL DEFAULT '',
+    created_by  TEXT NOT NULL DEFAULT 'admin',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_payload_builds_task ON payload_builds(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_payload_builds_hash ON payload_builds(sha256);

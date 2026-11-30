@@ -101,8 +101,9 @@ func TestProxyPoolBulkReportsInvalidLines(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/api/proxypool/bulk", bytes.NewReader(body))
 	w = httptest.NewRecorder()
 	s.proxyPoolBulk(w, req)
-	if w.Code != 200 {
-		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	// 替换模式下没有任何可用条目时必须 400：往下走会把现有池清空。
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s（全无效行的 replace 必须拒绝，不能清空池）", w.Code, w.Body.String())
 	}
 	res.Invalid = nil
 	res.Added = 0
@@ -383,7 +384,8 @@ func TestProxyPoolBulkRejectsSocks5WhenDisabled(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/proxypool/bulk", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	s.proxyPoolBulk(w, req)
-	if w.Code != 200 {
+	// 被策略拒绝的条目一条不剩：replace 模式必须 400（否则会清空现有池）。
+	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 	var res struct {

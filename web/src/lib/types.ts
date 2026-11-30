@@ -3187,6 +3187,8 @@ export interface LLMQuotaTemplateMeta {
 export interface LLMQuotasResponse {
   quotas: LLMQuotaView[];
   templates: LLMQuotaTemplateMeta[];
+}
+
 
 // ---- WebShell 台账（S2）----
 export interface WebShellRow {

@@ -36,7 +36,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         .sidebarStatus()
         .then((r) => {
           if (!alive) return;
-          setCounts({ tasks: r.tasks_running, proxypool: r.proxy_usable });
+          setCounts({ tasks: r.tasks_running, c2: r.c2_online, proxypool: r.proxy_usable });
         })
         .catch(() => undefined);
     };

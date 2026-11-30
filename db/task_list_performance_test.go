@@ -115,3 +115,47 @@ VALUES ($1,'goal','{}','met'), ($1,'goal','{}','open')`, task.ExplorationID); er
 		t.Fatalf("unexpected goal metrics: %+v", metrics.Goals)
 	}
 }
+
+// 详情接口原来不填聚合字段：列表显示 2 个漏洞，点进详情全是 0（本地靶场实测）。
+// TaskListMetrics 必须与 TaskListMetricsAll 同源同口径。
+func TestTaskListMetricsSingleTask(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) - skipping", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	task, err := d.CreateTask("task-detail-metrics", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	if _, err := d.Exec(`
+INSERT INTO findings(task_id, vulnclass, name, severity, summary, evidence)
+VALUES ($1,'注入','SQLi','high','s','e'), ($1,'XSS','XSS','medium','s','e')`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`
+INSERT INTO exploration_nodes(exploration_id, kind, payload, state)
+VALUES ($1,'intent','{}','running'), ($1,'intent','{}','open')`, task.ExplorationID); err != nil {
+		t.Fatal(err)
+	}
+
+	m, ok, err := d.TaskListMetrics(task.ExplorationID)
+	if err != nil || !ok {
+		t.Fatalf("TaskListMetrics err=%v ok=%v", err, ok)
+	}
+	if m.Findings.High != 1 || m.Findings.Medium != 1 || m.Findings.Critical != 0 || m.Findings.Low != 0 {
+		t.Fatalf("unexpected finding counts: %+v", m.Findings)
+	}
+	if m.RunningIntents != 1 {
+		t.Fatalf("unexpected running intents: %d", m.RunningIntents)
+	}
+	all, err := d.TaskListMetricsAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all[task.ExplorationID] != m {
+		t.Fatalf("single-task metrics %+v != bulk %+v", m, all[task.ExplorationID])
+	}
+}

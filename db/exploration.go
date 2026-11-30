@@ -1596,10 +1596,26 @@ type TaskListMetrics struct {
 	Findings       FindingSeverityCounts // findings 表里该任务的漏洞数（按严重度分档）
 }
 
+// TaskListMetrics returns the same aggregates for one task. The detail endpoint
+// used to leave Findings/Tokens/intent counters at zero because taskDTO never
+// filled them — 本地靶场实测：列表显示 2 个漏洞，详情接口全是 0。
+func (d *DB) TaskListMetrics(expID int64) (TaskListMetrics, bool, error) {
+	m, err := d.taskListMetrics(`WHERE task.deleted_at IS NULL AND task.exploration_id=$1`, expID)
+	if err != nil {
+		return TaskListMetrics{}, false, err
+	}
+	v, ok := m[expID]
+	return v, ok, nil
+}
+
 // TaskListMetricsAll returns list aggregates for every live task in one query.
 // The lateral lookups use the per-exploration indexes instead of grouping the
 // complete activity history on every poll.
 func (d *DB) TaskListMetricsAll() (map[int64]TaskListMetrics, error) {
+	return d.taskListMetrics(`WHERE task.deleted_at IS NULL`)
+}
+
+func (d *DB) taskListMetrics(where string, args ...any) (map[int64]TaskListMetrics, error) {
 	rows, err := d.Query(`
 		SELECT task.exploration_id,
 		       COALESCE(token_metrics.input_tokens,0),
@@ -1649,7 +1665,7 @@ func (d *DB) TaskListMetricsAll() (map[int64]TaskListMetrics, error) {
 			FROM findings
 			WHERE task_id=task.id
 		) finding_metrics ON true
-		WHERE task.deleted_at IS NULL`)
+		`+where, args...)
 	if err != nil {
 		return nil, err
 	}

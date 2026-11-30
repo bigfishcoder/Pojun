@@ -713,3 +713,35 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 		t.Fatalf("task did not return to fallback state: %+v", state)
 	}
 }
+
+// 本地靶场 10 任务实测：工作区并发上限 20，30 条流时同 provider 重试在 0.3~1s
+// 内必然再次 429。限流类错误必须用秒级退避，普通断流仍用原来的策略。
+func TestRetryBackoffForRateLimit(t *testing.T) {
+	base := func(int) time.Duration { return 500 * time.Millisecond }
+	transient := errors.New("anthropic: status 500: upstream boom")
+	if d := retryBackoffFor(transient, 0, base); d != 500*time.Millisecond {
+		t.Fatalf("普通错误应沿用原退避，收到 %v", d)
+	}
+	limited := errors.New(`anthropic: status 429: {"type":"error","error":{"type":"rate_limit_error","message":"Rate limit exceeded"}}`)
+	want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 16 * time.Second}
+	for i, w := range want {
+		if d := retryBackoffFor(limited, i, base); d != w {
+			t.Fatalf("429 第 %d 次退避应为 %v，收到 %v", i+1, w, d)
+		}
+	}
+	if !isRateLimitedError(limited) {
+		t.Fatal("应识别为限流")
+	}
+	concurrency := errors.New(`status 429: {"message":"Your workspace has reached the concurrency limit for this model"}`)
+	if !isRateLimitedError(concurrency) {
+		t.Fatal("并发上限也应识别为限流")
+	}
+	if isRateLimitedError(transient) {
+		t.Fatal("500 不应被当作限流")
+	}
+	// 策略给的退避更长时不能缩短它。
+	slow := func(int) time.Duration { return time.Minute }
+	if d := retryBackoffFor(limited, 0, slow); d != time.Minute {
+		t.Fatalf("应保留更长的策略退避，收到 %v", d)
+	}
+}

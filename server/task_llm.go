@@ -380,7 +380,7 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 			}
 			if callErr != nil && ctx.Err() == nil &&
 				attempt < retries && isRetryableStreamError(callErr) {
-				backoff := backoffOf(attempt)
+				backoff := retryBackoffFor(callErr, attempt, backoffOf)
 				log.Printf("[task-llm] task %s 非流式调用失败,%v 后同 provider 重试 (%d/%d): %v",
 					taskID, backoff, attempt+1, retries, callErr)
 				if sleepCtx(ctx, backoff) {
@@ -492,7 +492,7 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 				}
 				if streamErr != nil && !committed && ctx.Err() == nil &&
 					attempt < retries && isRetryableStreamError(streamErr) {
-					backoff := backoffOf(attempt)
+					backoff := retryBackoffFor(streamErr, attempt, backoffOf)
 					log.Printf("[task-llm] task %s 提交前流失败,%v 后同 provider 重试 (%d/%d): %v",
 						taskID, backoff, attempt+1, retries, streamErr)
 					if sleepCtx(ctx, backoff) {
@@ -588,6 +588,41 @@ func sameProviderRetryPolicy(r agent.RetryConfig) (retries int, backoff func(int
 		backoff = func(int) time.Duration { return d }
 	}
 	return retries, backoff
+}
+
+// retryBackoffFor 在普通退避之上给 429/限流加下限。
+//
+// 供应商的 429 大多不是「瞬时抖动」，而是并发槽位已满或按窗口计费的配额头；
+// 几百毫秒后必然还是满的——本地靶场 10 任务实测：同一时刻 30 条流打 deepseek，
+// 工作区并发上限 20，同 provider 重试 0.3~1s 内 100% 再次 429，只是白烧配额。
+// 这里对限流错误按 2s/4s/8s… 退避（上限 30s），给槽位腾出释放时间。
+func retryBackoffFor(err error, attempt int, base func(int) time.Duration) time.Duration {
+	d := base(attempt)
+	if err == nil || !isRateLimitedError(err) {
+		return d
+	}
+	if attempt > 3 {
+		attempt = 3
+	}
+	floor := 2 * time.Second << attempt
+	if floor > 30*time.Second {
+		floor = 30 * time.Second
+	}
+	if floor > d {
+		return floor
+	}
+	return d
+}
+
+// isRateLimitedError 识别限流类错误：HTTP 429、rate_limit、并发槽位已满。
+func isRateLimitedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "status 429") ||
+		strings.Contains(s, "rate_limit") || strings.Contains(s, "rate limit") ||
+		strings.Contains(s, "too many requests") || strings.Contains(s, "concurrency limit")
 }
 
 // isRetryableStreamError 判断「提交前的流失败」是否值得在同一 provider 上重放。

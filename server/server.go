@@ -371,6 +371,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.startCleanupWorker(s.ctx)
 		s.startTrafficRetentionWorker()
 		s.startVisionProbeBackfill() // 视觉探测缓存：启动 20s 后为存量配置补测一次
+		go s.llmQuotaLoop()          // LLM 额度卡片：按到期配置定时查询（只读展示）
 		// Verify every enabled MCP at startup (connection + tools/list), recording
 		// last_ok/last_error/latency for the UI. Async so it never blocks startup.
 		go s.checkMCPHealthOnStartup()
@@ -1274,6 +1275,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/pool", s.pgLLMPoolStatus)
 	mux.HandleFunc("POST /api/llm/pool/reset", s.pgLLMPoolReset)
 	mux.HandleFunc("POST /api/llm/models", s.pgListModels)
+	// LLM 额度卡片（v0.11 移植）：只读展示供应商套餐/余额；查询失败只影响卡片文案。
+	mux.HandleFunc("GET /api/llm/quotas", s.listLLMQuotas)
+	mux.HandleFunc("POST /api/llm/quotas/refresh", s.refreshAllLLMQuotas)
+	mux.HandleFunc("POST /api/llm/profiles/{id}/quota", s.saveLLMQuota)
+	mux.HandleFunc("POST /api/llm/profiles/{id}/quota/refresh", s.refreshLLMQuotaHandler)
 	// 厂商知识层（v0.4.91 配置重构，只读增量）：预设清单 / 模型元数据推断 / 连通分诊
 	mux.HandleFunc("GET /api/llm/presets", s.llmPresets)
 	mux.HandleFunc("GET /api/llm/model-meta", s.llmModelMeta)

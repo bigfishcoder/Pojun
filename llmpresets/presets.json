@@ -77,6 +77,7 @@
     "category": "aggregate",
     "format": "anthropic",
     "base_url": "https://opencode.ai/zen/go",
+    "quota_template": "opencode_go",
     "auth_note": "API Key 走 x-api-key 头（Anthropic 协议；与 Zen 标准 Key 同源，opencode.ai/console 获取）",
     "note": "单一入口统一走 Anthropic 协议，Claude/GPT/DeepSeek/GLM 系模型都能从这里调。会话头 x-opencode-session 已随本预设自动预置（实测缺失报 MissingSessionID 400），选本卡片即生效，无需手动配置。与上一条 Zen 标准网关的区别：Go 是给 Claude Code 类工具的单入口，Zen 是按模型分协议的标准 API。",
     "models": [
@@ -284,6 +285,7 @@
     "category": "aggregate",
     "format": "openai",
     "base_url": "https://openrouter.ai/api/v1",
+    "quota_template": "openrouter",
     "auth_note": "API Key 走 Authorization: Bearer 头（openrouter.ai/keys 获取）",
     "note": "聚合 400+ 模型（官方/开源/free 全齐），模型 id 带厂商前缀（如 anthropic/claude-sonnet-4.5）；:free 后缀为免费通道；模型列表接口带完整 context/定价元数据。",
     "models": [
@@ -411,6 +413,7 @@
     "category": "aggregate",
     "format": "openai",
     "base_url": "https://api.siliconflow.cn/v1",
+    "quota_template": "siliconflow",
     "auth_note": "API Key 走 Authorization: Bearer 头（cloud.siliconflow.cn 获取）",
     "note": "聚合 150+ 开源模型（DeepSeek/Qwen/GLM 等），部分免费。",
     "models": [
@@ -437,6 +440,7 @@
     "category": "official",
     "format": "openai",
     "base_url": "https://api.deepseek.com/v1",
+    "quota_template": "deepseek",
     "auth_note": "API Key 走 Authorization: Bearer 头（platform.deepseek.com 获取）",
     "note": "官方端点。Anthropic 协议双端点：https://api.deepseek.com/anthropic ——Claude Code 类工具直连用它（可另建一条 anthropic 格式配置）。",
     "models": [
@@ -458,6 +462,7 @@
     "category": "official",
     "format": "openai",
     "base_url": "https://open.bigmodel.cn/api/paas/v4",
+    "quota_template": "zhipu",
     "auth_note": "API Key 走 Authorization: Bearer 头（bigmodel.cn 获取）",
     "note": "官方端点。glm-4.7-flash 有免费额度，常作兜底通道；Claude Code 类工具走 /api/coding/paas/v4。",
     "models": [
@@ -527,6 +532,7 @@
     "category": "official",
     "format": "anthropic",
     "base_url": "https://api.minimax.io/anthropic",
+    "quota_template": "minimax",
     "auth_note": "API Key 走 x-api-key 头（platform.minimax.io 获取）",
     "note": "官方 OpenAI 风格路径是 /v1/text/chatcompletion_v2（非标准，本平台不适配），Anthropic 兼容端点可用——选本条（anthropic 格式）。国际站 minimax.io / 国内站 minimaxi.com，Key 与域名配对。",
     "models": [
@@ -549,6 +555,7 @@
     "category": "official",
     "format": "openai",
     "base_url": "https://api.stepfun.com/v1",
+    "quota_template": "stepfun",
     "auth_note": "API Key 走 Authorization: Bearer 头（platform.stepfun.com 获取）",
     "note": "官方端点，OpenAI 兼容。",
     "models": [

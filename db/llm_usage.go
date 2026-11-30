@@ -544,3 +544,41 @@ ORDER BY SUM(input_tokens)+SUM(output_tokens) DESC`, taskID)
 	}
 	return out, rows.Err()
 }
+
+// ProfileModelUsage is one (profile, model) aggregate row since a given time.
+// llmquota 卡片的本地账本窗口（近 5h/7d）用它按 profile 聚合费用与 token。
+type ProfileModelUsage struct {
+	ProfileName      string
+	Model            string
+	Calls            int
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+}
+
+// UsageByProfileModelSince aggregates the metering ledger since the given time,
+// grouped by profile name and model.
+func (d *DB) UsageByProfileModelSince(since time.Time) ([]ProfileModelUsage, error) {
+	rows, err := d.Query(`
+SELECT COALESCE(profile_name,''), COALESCE(NULLIF(model,''),'(unknown)'), COUNT(*),
+       COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+       COALESCE(SUM(cache_read),0), COALESCE(SUM(cache_write),0)
+FROM llm_usage
+WHERE ts >= $1
+GROUP BY 1,2`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ProfileModelUsage{}
+	for rows.Next() {
+		var u ProfileModelUsage
+		if err := rows.Scan(&u.ProfileName, &u.Model, &u.Calls, &u.InputTokens,
+			&u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}

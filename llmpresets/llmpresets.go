@@ -56,6 +56,9 @@ type Preset struct {
 	MaxTokens        int    `json:"max_tokens,omitempty"`         // 输出上限预填（Anthropic 协议必填）
 	ThinkingType     string `json:"thinking_type,omitempty"`      // 思考开关预填（GLM 等强制思考的模型）
 	ReasoningEffort  string `json:"reasoning_effort,omitempty"`   // 思考强度预填
+	// QuotaTemplate 是额度卡片的内置模板 ID（llmquota 包），空=按 base_url 自动识别。
+	// 同一 host 可能既有套餐额度又有余额（智谱），这里只给默认推荐，用户仍可改。
+	QuotaTemplate string `json:"quota_template,omitempty"`
 }
 
 // 视觉能力来源（UI 展示“这个结论是怎么来的”）。

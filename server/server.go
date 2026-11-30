@@ -25,6 +25,7 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
 	"github.com/chu0119/pojun/agent"
+	c2native "github.com/chu0119/pojun/c2/native"
 	"github.com/chu0119/pojun/db"
 	"github.com/chu0119/pojun/egress"
 	"github.com/chu0119/pojun/hostd"
@@ -83,6 +84,10 @@ type Server struct {
 	// listeners 是红队回连接收器管理器（listener 包）：接住反弹 shell/OOB 回连
 	// 并留证。绑定端口无需特权（1024+），不经 hostd。
 	listeners *listener.Manager
+	// c2native 是原生 C2 管理器（c2/native 包）：HTTP Beacon 监听器 + 脚本植入体。
+	// 植入体注册必须人工审批；未初始化（无 PG/vault）时所有 C2 API 返回 503，
+	// 默认行为零变化。
+	c2native *c2native.Manager
 	// vault 是凭据保险库（加密存储 SSH 跳板密码/私钥等）。
 	vault *vault.Store
 	// egress 是 SSH 跳板管理器：本地 SOCKS5 → 跳板机出网，出口地址直接入代理池。
@@ -239,6 +244,16 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			log.Printf("[vault] 初始化失败（凭据保险库不可用）: %v", verr)
 		} else {
 			s.vault = vs
+		}
+		// 原生 C2（脚本植入体）：依赖 PG（监听器/会话/任务）与 vault（bootstrap
+		// secret 加密存储）。任一不可用则保持 nil——所有 C2 API/工具返回「未启用」，
+		// 未配置时不产生任何端口、goroutine 或行为变化。
+		if s.vault != nil {
+			s.c2native = c2native.New(m.pg, s.c2SecretResolver)
+			agent.SetNativeC2Store(s)
+			agent.SetPayloadLabStore(s)
+			// 恢复上次运行中的监听器（error 状态也重试），并启动心跳过期巡检。
+			go s.c2native.ResumeRunning(s.ctx)
 		}
 	}
 	agent.SetConnectBackResolver(func(port int) agent.ConnectBack {
@@ -398,6 +413,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 func (s *Server) Close() {
 	if s == nil {
 		return
+	}
+	// 原生 C2 监听器：停掉全部 HTTP beacon 并把会话置 offline（幂等）。
+	if s.c2native != nil {
+		s.c2native.StopAll()
 	}
 }
 
@@ -1127,6 +1146,27 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/listeners", s.listenerStart)
 	mux.HandleFunc("GET /api/listeners/{name}", s.listenerSessions)
 	mux.HandleFunc("POST /api/listeners/{name}/stop", s.listenerStop)
+	// 原生 C2（脚本植入体）：监听器/载荷/会话/任务/审批/事件。beacon 端点不在
+	// 这组路由里（监听器自己监听的端口），此处全部是管理员 JWT 接口。
+	mux.HandleFunc("GET /api/c2n/listeners", s.c2ListListeners)
+	mux.HandleFunc("POST /api/c2n/listeners", s.c2CreateListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/start", s.c2StartListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/stop", s.c2StopListener)
+	mux.HandleFunc("DELETE /api/c2n/listeners/{id}", s.c2DeleteListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/payload", s.c2GeneratePayload)
+	mux.HandleFunc("GET /api/c2n/sessions", s.c2ListSessions)
+	mux.HandleFunc("POST /api/c2n/sessions/{id}/approve", s.c2SessionApprove)
+	mux.HandleFunc("GET /api/c2n/sessions/{id}/tasks", s.c2SessionTasks)
+	mux.HandleFunc("POST /api/c2n/sessions/{id}/tasks", s.c2SessionTasks)
+	mux.HandleFunc("POST /api/c2n/tasks/{id}/approve", s.c2TaskApprove)
+	mux.HandleFunc("POST /api/c2n/tasks/{id}/cancel", s.c2TaskCancel)
+	mux.HandleFunc("GET /api/c2n/events", s.c2ListEvents)
+	// Payload Lab：模板/编码/哈希/自检；只生成文件，不执行、不自动投递。
+	mux.HandleFunc("GET /api/payload-lab/templates", s.payloadLabTemplates)
+	mux.HandleFunc("POST /api/payload-lab/build", s.payloadLabBuild)
+	mux.HandleFunc("GET /api/payload-lab/builds", s.payloadLabBuilds)
+	mux.HandleFunc("GET /api/payload-lab/builds/{id}/download", s.payloadLabDownload)
+	mux.HandleFunc("POST /api/payload-lab/scan", s.payloadLabScan)
 	mux.HandleFunc("POST /api/hostenv/install", s.hostenvInstall)
 	mux.HandleFunc("POST /api/hostenv/install-batch", s.hostenvInstallBatch)
 	mux.HandleFunc("GET /api/hostenv/jobs/{id}", s.hostenvJob)

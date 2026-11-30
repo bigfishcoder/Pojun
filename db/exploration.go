@@ -1593,6 +1593,7 @@ type TaskListMetrics struct {
 	LastActivity   int64
 	Goals          GoalCounts
 	RunningIntents int                   // kind='intent' 且 state='running' 的条数，即运行中 Worker 数
+	OpenIntents    int                   // kind='intent' 且 state='open' 的条数（排队量，v0.6 列表展示）
 	Findings       FindingSeverityCounts // findings 表里该任务的漏洞数（按严重度分档）
 }
 
@@ -1612,7 +1613,7 @@ func (d *DB) TaskListMetrics(expID int64) (TaskListMetrics, bool, error) {
 // The lateral lookups use the per-exploration indexes instead of grouping the
 // complete activity history on every poll.
 func (d *DB) TaskListMetricsAll() (map[int64]TaskListMetrics, error) {
-	return d.taskListMetrics(`WHERE task.deleted_at IS NULL`)
+	return d.taskListMetrics("WHERE task.deleted_at IS NULL")
 }
 
 func (d *DB) taskListMetrics(where string, args ...any) (map[int64]TaskListMetrics, error) {
@@ -1626,6 +1627,7 @@ func (d *DB) taskListMetrics(where string, args ...any) (map[int64]TaskListMetri
 		       COALESCE(goal_metrics.total,0),
 		       COALESCE(goal_metrics.met,0),
 		       COALESCE(intent_metrics.running,0),
+		       COALESCE(intent_metrics.open,0),
 		       COALESCE(finding_metrics.critical,0),
 		       COALESCE(finding_metrics.high,0),
 		       COALESCE(finding_metrics.medium,0),
@@ -1653,9 +1655,10 @@ func (d *DB) taskListMetrics(where string, args ...any) (map[int64]TaskListMetri
 			WHERE exploration_id=task.exploration_id AND kind='goal'
 		) goal_metrics ON true
 		LEFT JOIN LATERAL (
-			SELECT COUNT(*) AS running
+			SELECT COUNT(*) FILTER (WHERE state='running') AS running,
+			       COUNT(*) FILTER (WHERE state='open')    AS open
 			FROM exploration_nodes
-			WHERE exploration_id=task.exploration_id AND kind='intent' AND state='running'
+			WHERE exploration_id=task.exploration_id AND kind='intent'
 		) intent_metrics ON true
 		LEFT JOIN LATERAL (
 			SELECT COUNT(*) FILTER (WHERE severity='critical') AS critical,
@@ -1665,7 +1668,7 @@ func (d *DB) taskListMetrics(where string, args ...any) (map[int64]TaskListMetri
 			FROM findings
 			WHERE task_id=task.id
 		) finding_metrics ON true
-		`+where, args...)
+		       `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1684,6 +1687,7 @@ func (d *DB) taskListMetrics(where string, args ...any) (map[int64]TaskListMetri
 			&metrics.Goals.Total,
 			&metrics.Goals.Met,
 			&metrics.RunningIntents,
+			&metrics.OpenIntents,
 			&metrics.Findings.Critical,
 			&metrics.Findings.High,
 			&metrics.Findings.Medium,

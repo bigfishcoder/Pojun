@@ -24,6 +24,7 @@ export interface Task {
   queued?: boolean;
   active?: boolean;
   in_flight?: number;
+  open_intents?: number; // 排队中的意图数（state=open）
   findings?: { critical: number; high: number; medium: number; low: number }; // 已登记漏洞数(按严重度分档)
   last_activity?: string;
   stalled?: boolean;

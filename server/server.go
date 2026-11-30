@@ -1454,6 +1454,7 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		dto.GoalsTotal = metric.Goals.Total
 		dto.GoalsMet = metric.Goals.Met
 		dto.InFlight = metric.RunningIntents
+		dto.OpenIntents = metric.OpenIntents
 		dto.Findings = FindingSeverityDTO{
 			Critical: metric.Findings.Critical,
 			High:     metric.Findings.High,
@@ -2232,7 +2233,7 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
 	applyTaskArchiveBlocker(&dto, archiveBlockers)
 	// 详情接口原来不填聚合字段（漏洞数/token/意图数/最近活动），与列表页对不上：
-	// 列表里有 N 个漏洞，点进去详情全是 0。列表怎么算，这里就怎么算。
+	// 列表里有 N 个漏洞，点进去详情全是 0。列表怎么算，这里就怎么算（同源同口径）。
 	if m, ok, err := s.m.PG().TaskListMetrics(t.ExpID); err == nil && ok {
 		dto.Tokens = tokenTotalDTO(m.Tokens)
 		dto.LastActivity = m.LastActivity
@@ -2242,6 +2243,7 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 		dto.GoalsTotal = m.Goals.Total
 		dto.GoalsMet = m.Goals.Met
 		dto.InFlight = m.RunningIntents
+		dto.OpenIntents = m.OpenIntents
 		dto.Findings = FindingSeverityDTO{
 			Critical: m.Findings.Critical,
 			High:     m.Findings.High,

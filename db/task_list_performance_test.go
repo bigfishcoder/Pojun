@@ -116,7 +116,7 @@ VALUES ($1,'goal','{}','met'), ($1,'goal','{}','open')`, task.ExplorationID); er
 	}
 }
 
-// 详情接口原来不填聚合字段：列表显示 2 个漏洞，点进详情全是 0（本地靶场实测）。
+// 详情接口原来不填聚合字段：列表显示 2 个漏洞，点进详情全是 0。
 // TaskListMetrics 必须与 TaskListMetricsAll 同源同口径。
 func TestTaskListMetricsSingleTask(t *testing.T) {
 	d, err := Open(testDSN(t))
@@ -148,8 +148,8 @@ VALUES ($1,'intent','{}','running'), ($1,'intent','{}','open')`, task.Exploratio
 	if m.Findings.High != 1 || m.Findings.Medium != 1 || m.Findings.Critical != 0 || m.Findings.Low != 0 {
 		t.Fatalf("unexpected finding counts: %+v", m.Findings)
 	}
-	if m.RunningIntents != 1 {
-		t.Fatalf("unexpected running intents: %d", m.RunningIntents)
+	if m.RunningIntents != 1 || m.OpenIntents != 1 {
+		t.Fatalf("unexpected intent counts: running=%d open=%d", m.RunningIntents, m.OpenIntents)
 	}
 	all, err := d.TaskListMetricsAll()
 	if err != nil {

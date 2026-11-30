@@ -56,6 +56,10 @@ func (s *Server) addGoal(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "目标内容不能为空")
 		return
 	}
+	if err := validateTaskText("目标内容", text); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	payload := map[string]any{"text": text}
 	if vc := strings.TrimSpace(body.VulnClass); vc != "" {
 		payload["vulnclass"] = vc
@@ -108,6 +112,10 @@ func (s *Server) editGoal(w http.ResponseWriter, r *http.Request) {
 	text := strings.TrimSpace(body.Text)
 	if text == "" {
 		writeErr(w, 400, "目标内容不能为空")
+		return
+	}
+	if err := validateTaskText("目标内容", text); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 	node, err := t.Store.GetNode(gid)

@@ -77,13 +77,26 @@ ORDER BY total DESC, tool ASC`, args...)
 	return out, rows.Err()
 }
 
+// maxListPageSize 是列表接口单页大小的硬上限：GET /api/commands?size=100000
+// 曾一次返回 4.4 MB / 1935 条，LLM 记录同理（full 正文模式还会再放大几十倍）。
+const maxListPageSize = 500
+
+// clampListSize 把调用方给的页大小收进 [1, maxListPageSize]；<=0 用默认值。
+func clampListSize(size, def int) int {
+	if size <= 0 {
+		size = def
+	}
+	if size > maxListPageSize {
+		size = maxListPageSize
+	}
+	return size
+}
+
 // ListCommands returns tool executions (tool_use + paired tool_result) across all
 // explorations, with optional filtering and pagination. Covers every tool, not
 // just Bash; q matches the tool name or its input.
 func (d *DB) ListCommands(expID *int64, q string, page, size int) ([]CommandRecord, int, error) {
-	if size <= 0 {
-		size = 50
-	}
+	size = clampListSize(size, 50)
 	if page < 0 {
 		page = 0
 	}
@@ -225,9 +238,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 
 // ListLLMRecords returns paginated LLM records with optional filters.
 func (d *DB) ListLLMRecords(model, session, task string, page, size int) ([]LLMRecord, int, error) {
-	if size <= 0 {
-		size = 50
-	}
+	size = clampListSize(size, 50)
 	if page < 0 {
 		page = 0
 	}

@@ -203,6 +203,9 @@ type StartOptions struct {
 	Preferred string
 	Mode      string
 	Nodes     []string
+	// StrictPort 供「按原配置重启」使用：端口仍被旧进程占用时宁可失败，
+	// 也不能悄悄换端口——代理池条目还指向旧端口，换了等于整条出口继续失效。
+	StrictPort bool
 	// ControllerAddr/ControllerSecret 由 Start 生成，只用于写 external-controller；
 	// 外部调用方不需要/不应该设置。
 	ControllerAddr   string
@@ -227,7 +230,15 @@ func (m *Manager) Start(ctx context.Context, yamlText, configuredBinary string, 
 	_ = m.Stop()
 
 	port := requestedPort
+	if port > 0 && !portFree(port) {
+		// Stop 只 Kill 不等退出，端口可能还要一小会儿才释放。重启场景
+		// （StrictPort）必须等回原端口，否则池条目继续指向旧端口。
+		_ = waitPortFree(port, 3*time.Second)
+	}
 	if port <= 0 || !portFree(port) {
+		if opts.StrictPort && requestedPort > 0 {
+			return m.Status(), fmt.Errorf("mixed-port %d 仍被占用，拒绝改用其他端口（代理池条目指向旧端口）", requestedPort)
+		}
 		port, err = freePort()
 		if err != nil {
 			return m.Status(), fmt.Errorf("选择 mixed-port 失败: %w", err)
@@ -503,7 +514,21 @@ func (m *Manager) RestartFromConfig(ctx context.Context, port int) (Status, erro
 	if port <= 0 {
 		port = 1679
 	}
-	return m.Start(ctx, string(raw), "", port, StartOptions{Preferred: outbound, Mode: mode, Nodes: nodes})
+	return m.Start(ctx, string(raw), "", port, StartOptions{Preferred: outbound, Mode: mode, Nodes: nodes, StrictPort: true})
+}
+
+// waitPortFree 轮询等待端口释放（Stop 只 Kill 不等进程退出）。
+func waitPortFree(port int, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if portFree(port) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("端口 %d 在 %s 内未释放", port, timeout)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // readActivePlan 从已写入的配置文件反推实际出口：rules 的第一条 MATCH,<名字>。

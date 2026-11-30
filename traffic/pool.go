@@ -42,7 +42,8 @@ type selector struct {
 	// hostPick 记录 sticky_host_random 的「目标 → 已选定上游」绑定,让同一目标在
 	// 一段会话里稳定走同一出口(像真实用户),同时不用给每个 host 重新掷骰子。
 	// 存 URL 字符串而不是指针:池整体重载时条目指针会换,字符串仍能对上。
-	hostPick sync.Map
+	hostPick      sync.Map
+	hostPickCount atomic.Int64
 }
 
 type poolUpstream struct {
@@ -61,6 +62,9 @@ const (
 )
 
 // SetPool 原子替换整池(server 每次 CRUD 后全量推送)。
+//
+// 保存池不能把健康状态清零：同一个 URL 的条目要完整继承连败计数、熔断期、
+// 最近成功/失败时间。否则每次在页面上保存一次，所有死代理都会复活。
 func (s *selector) SetPool(items []PoolEntry, strategy string) error {
 	strategy = strings.ToLower(strings.TrimSpace(strategy))
 	switch strategy {
@@ -68,6 +72,9 @@ func (s *selector) SetPool(items []PoolEntry, strategy string) error {
 	default:
 		return fmt.Errorf("未知策略 %q(round_robin/sticky_host/sticky_host_random/random)", strategy)
 	}
+	s.mu.Lock()
+	prev := s.entries
+	s.mu.Unlock()
 	ups := make([]*poolUpstream, 0, len(items))
 	for _, it := range items {
 		if !it.Enabled {
@@ -82,11 +89,15 @@ func (s *selector) SetPool(items []PoolEntry, strategy string) error {
 			w = 1
 		}
 		nu := &poolUpstream{raw: u, name: it.Name, weight: w}
-		// 重推整池时继承旧条目的熔断状态(按 URL 匹配),避免每次保存都重置熔断。
-		for _, prev := range s.entries {
-			if prev.raw.String() == nu.raw.String() {
-				nu.failures.Store(prev.failures.Load())
-				nu.breakOpen.Store(prev.breakOpen.Load())
+		// 重推整池时继承旧条目的健康状态(按 URL 匹配),避免每次保存都重置熔断。
+		// 旧实现不加锁读 s.entries 是数据竞争;现在先快照再匹配。
+		for _, old := range prev {
+			if old.raw.String() == nu.raw.String() {
+				nu.failures.Store(old.failures.Load())
+				nu.breakOpen.Store(old.breakOpen.Load())
+				nu.lastFail.Store(old.lastFail.Load())
+				nu.lastOK.Store(old.lastOK.Load())
+				break
 			}
 		}
 		ups = append(ups, nu)
@@ -95,6 +106,20 @@ func (s *selector) SetPool(items []PoolEntry, strategy string) error {
 	s.entries = ups
 	s.strategy = strategy
 	s.mu.Unlock()
+
+	// 清掉已不在池里的 sticky_host_random 钉住关系，避免长期运行后 map 只增不减。
+	keep := make(map[string]struct{}, len(ups))
+	for _, u := range ups {
+		keep[u.raw.String()] = struct{}{}
+	}
+	s.hostPick.Range(func(k, v any) bool {
+		if raw, ok := v.(string); ok {
+			if _, still := keep[raw]; !still {
+				s.hostPick.Delete(k)
+			}
+		}
+		return true
+	})
 	return nil
 }
 
@@ -134,6 +159,7 @@ func (s *selector) Pick(host string) *url.URL {
 		}
 		u := available[s.rr.Add(1)%uint64(len(available))]
 		s.hostPick.Store(host, u.raw.String())
+		s.capHostPick() // 长时间扫描几十万 host 时避免绑定表只增不减
 		return u.raw
 	case "random":
 		return available[s.rr.Add(1)%uint64(len(available))].raw
@@ -275,14 +301,22 @@ func maskURL(u *url.URL) string {
 }
 
 // SetProxyPool 原子替换代理池(Traffic 门面)。
+//
+// 已有 selector 时原地更新条目与策略，而不是新建一个：保存池必须保留熔断状态、
+// 最近成功/失败时间与 sticky 绑定，否则页面上每次保存都会让死代理全部复活。
 func (t *Traffic) SetProxyPool(items []PoolEntry, strategy string) error {
-	sel := &selector{}
-	if err := sel.SetPool(items, strategy); err != nil {
-		return err
-	}
+	t.poolSetMu.Lock()
+	defer t.poolSetMu.Unlock()
 	if len(items) == 0 {
 		t.pool.Store(nil) // 池清空 = 回退全局代理/直连
 		return nil
+	}
+	if sel := t.pool.Load(); sel != nil {
+		return sel.SetPool(items, strategy)
+	}
+	sel := &selector{}
+	if err := sel.SetPool(items, strategy); err != nil {
+		return err
 	}
 	t.pool.Store(sel)
 	return nil
@@ -396,6 +430,23 @@ func (s *selector) RestoreBreaks(state map[string]int64) int {
 		n++
 	}
 	return n
+}
+
+// maxHostPick 是 sticky_host_random 绑定表的软上限；超过后整体清空重钉，
+// 避免长任务扫 /16 时 map 无限增长（只影响「同目标固定出口」的稳定性，不影响正确性）。
+const maxHostPick = 100000
+
+func (s *selector) capHostPick() {
+	if s.hostPickCount.Add(1)%4096 != 0 {
+		return
+	}
+	n := 0
+	s.hostPick.Range(func(_, _ any) bool { n++; return true })
+	if n <= maxHostPick {
+		return
+	}
+	s.hostPick.Range(func(k, _ any) bool { s.hostPick.Delete(k); return true })
+	s.hostPickCount.Store(0)
 }
 
 // findUpstream 从一段候选里按原始 URL 找回条目(钉住关系用 URL 串对账,池重载后仍有效)。
@@ -537,4 +588,16 @@ func (s *selector) Configured() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.entries) > 0
+}
+
+// HasExit 报告「当前是否还有可用的出口」：池里有未熔断的上游，或配置了全局
+// 单代理。录制代理不可用时，出口回退判定用它区分「还有代理可走」与「只能直连」。
+func (t *Traffic) HasExit() bool {
+	if t == nil {
+		return false
+	}
+	if t.ProxyPoolAvailable() > 0 {
+		return true
+	}
+	return t.upstream.Load() != nil
 }

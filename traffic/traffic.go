@@ -203,6 +203,10 @@ type Traffic struct {
 	// pool 非空时代理池优先于 upstream:per-request 按策略轮换上游,
 	// 失败(RequestError)计数熔断。见 pool.go。
 	pool atomic.Pointer[selector]
+	// poolSetMu 串行化 SetProxyPool：保存池必须原地更新同一个 selector
+	// （保留熔断/最近成功失败状态与 sticky 绑定），并发保存不能各自新建 selector
+	// 后互相覆盖。
+	poolSetMu sync.Mutex
 	// strictEgress=true 时，池已配置但全部熔断不再回退直连/全局代理，而是让请求
 	// 失败（fail-closed）：用户配置了代理就绝不允许流量从真实 IP 漏出去。
 	strictEgress atomic.Bool
@@ -211,7 +215,8 @@ type Traffic struct {
 	directRecordFallback atomic.Bool
 	// lastPick 记录 host → 最近一次为它选中的池上游(Pick 时写,错误上报时读;
 	// host 粒度足够熔断统计,并发同 host 偶尔错位可接受)。
-	lastPick sync.Map // host(string) -> proxy URL string
+	lastPick      sync.Map // host(string) -> proxy URL string
+	lastPickCount atomic.Int64
 }
 
 // Open initializes the traffic tree, blob store and SQLite index under dir.
@@ -263,7 +268,7 @@ func Open(dir, addr string) (*Traffic, error) {
 	p.SetUpstreamProxy(func(req *http.Request) (*url.URL, error) {
 		if pool := t.pool.Load(); pool != nil {
 			if u := pool.Pick(req.Host); u != nil {
-				t.lastPick.Store(hostOnly(req.Host), u.String())
+				t.storeLastPick(hostOnly(req.Host), u.String())
 				return u, nil
 			}
 			if t.strictEgress.Load() && pool.Configured() {
@@ -415,6 +420,12 @@ func ValidateProxyURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("解析代理地址 %q: %w", raw, err)
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	// 代理根路径的尾斜杠不改变语义；统一去掉，避免 "http://a:1/" 与
+	// "http://a:1" 在池里被当成两条（批量导入去重失配）。
+	if u.Path == "/" {
+		u.Path = ""
 	}
 	switch u.Scheme {
 	case "http", "https", "socks5":
@@ -2338,4 +2349,21 @@ func SetupProxyLog(dataDir string) {
 	logrus.SetFormatter(&logrus.TextFormatter{DisableColors: true, FullTimestamp: true, TimestampFormat: "2006-01-02 15:04:05"})
 	// 只保留 warning 及以上：请求级的 INFO 每请求一行，没必要留。
 	logrus.SetLevel(logrus.WarnLevel)
+}
+
+// storeLastPick 写入 CONNECT 兜底归因用的 host→上游映射。长时间扫描几十万 host
+// 时 lastPick 会只增不减（每个 host 一条），这里做软上限清理；清空只影响
+// 「没有请求指针的兜底归因」这一条路径，不影响正确性。
+func (t *Traffic) storeLastPick(host, raw string) {
+	t.lastPick.Store(host, raw)
+	if t.lastPickCount.Add(1)%8192 != 0 {
+		return
+	}
+	n := 0
+	t.lastPick.Range(func(_, _ any) bool { n++; return true })
+	if n <= 100000 {
+		return
+	}
+	t.lastPick.Range(func(k, _ any) bool { t.lastPick.Delete(k); return true })
+	t.lastPickCount.Store(0)
 }

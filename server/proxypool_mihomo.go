@@ -137,6 +137,10 @@ func (s *Server) proxyPoolMihomoStart(w http.ResponseWriter, r *http.Request) {
 		use = *req.Use
 	}
 	proxyURL := fmt.Sprintf("http://127.0.0.1:%d", st.Port)
+	if s.proxyLoopsToRecorder(proxyURL) {
+		writeErr(w, http.StatusConflict, "mihomo 端口与录制代理相同，拒绝接入（会形成回环）；请换一个 mixed-port 后重试")
+		return
+	}
 	added := false
 	if use && st.Port > 0 {
 		ps := s.loadProxyPool()

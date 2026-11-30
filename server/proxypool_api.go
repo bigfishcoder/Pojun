@@ -167,6 +167,9 @@ func (s *Server) applyProxyPool(st proxyPoolState) error {
 	if err != nil {
 		return err
 	}
+	// 池是原地更新的（熔断状态仍保留），把当前熔断状态同步落盘；
+	// 否则页面保存后 settings 里还是旧快照，重启会恢复到不一致的状态。
+	s.m.persistProxyBreaks()
 	s.refreshAgentsForEgressChange()
 	return nil
 }
@@ -220,6 +223,10 @@ func (s *Server) proxyPoolGet(w http.ResponseWriter, r *http.Request) {
 		// effective_proxy 是 Agent/Bash/WebFetch 当前真正拿到的出口（掩码凭据），
 		// 便于确认「配置了代理后没有回退直连」；空串 = 直连。
 		"effective_proxy": maskProxyURL(s.m.ProxyAddr()),
+		// 录制代理就绪状态：启动失败时页面能直接看到原因（回退池/全局/严格关闭），
+		// 而不是只看到目标请求莫名其妙失败。
+		"recorder_ready": s.m.RecorderReady(),
+		"recorder_error": s.m.RecorderError(),
 	})
 }
 
@@ -293,12 +300,20 @@ func (s *Server) proxyPoolPut(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	for i := range st.Entries {
 		e := &st.Entries[i]
-		if _, err := traffic.ValidateProxyURL(e.URL); err != nil {
+		norm, err := traffic.ValidateProxyURL(e.URL)
+		if err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
+		// 统一存规范化 URL：否则 "1.2.3.4:8080" 与 "http://1.2.3.4:8080" 会被当成
+		// 两条不同代理，批量导入去重也会失配（重复条目越导越多）。
+		e.URL = norm.String()
 		if err := s.validateProxyScheme(e.URL); err != nil {
 			writeErr(w, 400, err.Error())
+			return
+		}
+		if s.proxyLoopsToRecorder(e.URL) {
+			writeErr(w, 400, "代理条目不能指向录制代理自身（会形成请求回环，表现为 502/录不到流量）")
 			return
 		}
 		if e.Weight < 1 {
@@ -457,6 +472,11 @@ func (s *Server) proxyPoolBulk(w http.ResponseWriter, r *http.Request) {
 			invalid = append(invalid, proxyBulkInvalid{Line: i + 1, Raw: strings.TrimSpace(ln), Reason: serr.Error()})
 			continue
 		}
+		if s.proxyLoopsToRecorder(norm.String()) {
+			invalid = append(invalid, proxyBulkInvalid{Line: i + 1, Raw: strings.TrimSpace(ln),
+				Reason: "指向录制代理自身（会形成请求回环）"})
+			continue
+		}
 		if name == "" {
 			name = norm.Host
 		}
@@ -478,10 +498,14 @@ func (s *Server) proxyPoolBulk(w http.ResponseWriter, r *http.Request) {
 		incoming = append(incoming, incomingEntry{line: i + 1, entry: e, isNew: true})
 	}
 
-	if req.Mode == "replace" && strings.TrimSpace(req.Text) == "" {
-		// 替换模式 + 空文本：绝不能把现有池清空。全是无效行时仍走正常流程返回
-		// 逐行原因（此时也没新增条目，不会误清空）。
-		writeErr(w, 400, "替换导入的文本为空，已拒绝（不会清空现有池）")
+	if req.Mode == "replace" && len(incoming) == 0 {
+		// 替换模式 + 空文本/全是无效行/只有注释：st.Entries 已在上面清空，
+		// 再往下走会把现有池真的清掉。必须在这里拒绝并保留原池。
+		msg := "替换导入没有可用的代理，已拒绝（不会清空现有池）"
+		if strings.TrimSpace(req.Text) == "" {
+			msg = "替换导入的文本为空，已拒绝（不会清空现有池）"
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": msg, "invalid": invalid})
 		return
 	}
 
@@ -553,6 +577,14 @@ func (s *Server) proxyPoolBulk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.Mode == "replace" && len(st.Entries) == 0 {
+		// 验活把所有新代理都判死时，同样不能把池清空（否则用户只是导入失败，
+		// 却把正在工作的旧池一起弄没了）。
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": "替换导入的代理全部未通过验活，已保留现有池", "invalid": invalid, "rejected": rejected,
+		})
+		return
+	}
 	if req.Strategy != "" {
 		st.Strategy = req.Strategy
 	}
@@ -589,7 +621,12 @@ func targetReachableDirect(target string, timeout time.Duration) bool {
 	if strings.TrimSpace(target) == "" {
 		return false
 	}
-	hc := &http.Client{Timeout: timeout}
+	// 强制直连：装机环境的 HTTP_PROXY/HTTPS_PROXY 会污染默认 Transport，
+	// 让「验活目标直连可达」误判（走代理可达 ≠ 直连可达），验活结果失真。
+	hc := &http.Client{
+		Timeout:   timeout,
+		Transport: &http.Transport{Proxy: nil},
+	}
 	resp, err := hc.Get(target)
 	if err != nil {
 		return false

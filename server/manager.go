@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -355,6 +356,114 @@ type Manager struct {
 	// capture is on it becomes the MITM's upstream; when capture is off it is
 	// injected into agent bash env / WebFetch directly. See ProxyAddr.
 	globalProxy string
+	// lifeCtx 覆盖 Manager 生命周期：录制代理重试循环等后台协程用它感知关闭。
+	lifeCtx    context.Context
+	lifeCancel context.CancelFunc
+	// recorderDown 表示录制代理启动失败/异常退出：此时不能继续把工具指向 ProxyAddr
+	// （那里已经没人监听，所有目标请求都会 connection refused），ProxyAddr 会回退
+	// 池/全局，并把原因带到状态接口；后台按退避重试恢复。
+	recorderDown atomic.Bool
+	recorderErr  atomic.Value // string
+}
+
+// RecorderReady reports whether the recording proxy is actually listening.
+func (m *Manager) RecorderReady() bool {
+	return m != nil && m.traffic != nil && !m.recorderDown.Load()
+}
+
+// RecorderError returns the last recorder start/exit error (may be empty).
+func (m *Manager) RecorderError() string {
+	if m == nil {
+		return ""
+	}
+	v, _ := m.recorderErr.Load().(string)
+	return v
+}
+
+// RecorderAddr returns the recording proxy URL when a Traffic object exists.
+func (m *Manager) RecorderAddr() string {
+	if m == nil || m.traffic == nil {
+		return ""
+	}
+	return m.traffic.ProxyAddr()
+}
+
+// chooseRecorderAddr 优先使用配置端口；被占用时向后找空闲端口再打开录制代理。
+// 旧实现端口被占（升级瞬间旧进程未退出、本机已有代理占 8788）会让 traffic.Open/Start
+// 直接失败，而工具仍被指向 ProxyAddr → 所有目标请求 connection refused、且没有录制。
+func chooseRecorderAddr(raw string) string {
+	host, portStr, err := net.SplitHostPort(raw)
+	if err != nil {
+		return raw
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port <= 0 || port > 65515 {
+		return raw
+	}
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	for i := 0; i < 20; i++ {
+		addr := net.JoinHostPort(host, strconv.Itoa(port+i))
+		ln, lerr := net.Listen("tcp", addr)
+		if lerr != nil {
+			continue
+		}
+		_ = ln.Close()
+		if i > 0 {
+			log.Printf("[traffic] 录制端口 %s 被占用，改用 %s", raw, addr)
+		}
+		return addr
+	}
+	log.Printf("[traffic] 录制端口 %s 及后续 19 个端口均被占用，仍尝试原端口", raw)
+	return raw
+}
+
+// startRecordingProxy 运行录制代理并在异常退出后按退避重试。Start 在绑定失败时
+// 立即返回错误，成功时阻塞直到关闭；因此重试循环只在出错时继续，重试前必须
+// 确认端口已释放（旧 socket TIME_WAIT/残留进程）。
+//
+// Start 成功时会一直阻塞（直到关闭），因此不能先置 ready：先按不可用处理，
+// 等它活过启动窗口再宣布 listeners 已就绪，绑定失败立即重试。
+func (m *Manager) startRecordingProxy(tr *traffic.Traffic) {
+	go func() {
+		delay := 5 * time.Second
+		for {
+			if m.lifeCtx.Err() != nil {
+				return
+			}
+			m.recorderDown.Store(true)
+			m.recorderErr.Store("")
+			log.Printf("[traffic] starting recording proxy on %s", tr.ProxyAddr())
+			errCh := make(chan error, 1)
+			go func() { errCh <- tr.Start() }()
+			var err error
+			select {
+			case err = <-errCh:
+			case <-time.After(300 * time.Millisecond):
+				// 活过了启动窗口：监听已就绪。
+				m.recorderDown.Store(false)
+				m.recorderErr.Store("")
+				delay = 5 * time.Second
+				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", tr.ProxyAddr(), tr.ProxyAddr())
+				err = <-errCh
+			}
+			if err == nil {
+				return // 正常关闭
+			}
+			m.recorderDown.Store(true)
+			m.recorderErr.Store(err.Error())
+			log.Printf("[traffic] 录制代理异常停止: %v（工具出口已回退池/全局，%s 后重试）", err, delay)
+			select {
+			case <-time.After(delay):
+			case <-m.lifeCtx.Done():
+				return
+			}
+			if delay < time.Minute {
+				delay *= 2
+			}
+		}
+	}()
 }
 
 // Settings keys the UI toggles at runtime.
@@ -649,7 +758,11 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	}
 	mihomoMgr := mihomo.New(dir)
 	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg), mihomo: mihomoMgr}
+	m.lifeCtx, m.lifeCancel = context.WithCancel(context.Background())
 	if proxyAddr != "" {
+		// 录制端口被占时向后顺延（升级瞬间旧进程未退出、本机已有代理占 8788 等），
+		// 不让录制直接失败后工具仍指向空代理。
+		proxyAddr = chooseRecorderAddr(proxyAddr)
 		tr, err := traffic.Open(filepath.Join(dir, "traffic"), proxyAddr)
 		if err != nil {
 			log.Printf("[traffic] disabled: %v", err)
@@ -674,12 +787,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		}
 		if tr != nil {
 			m.traffic = tr
-			go func() {
-				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
-				if err := tr.Start(); err != nil {
-					log.Printf("[traffic] proxy stopped: %v", err)
-				}
-			}()
+			m.startRecordingProxy(tr)
 		}
 	}
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
@@ -1181,6 +1289,24 @@ func (m *Manager) Traffic() *traffic.Traffic { return m.traffic }
 // capturing, in the agent's own bash env / WebFetch when not.
 func (m *Manager) ProxyAddr() string {
 	if m.traffic != nil && m.TrafficEnabled() {
+		// 录制代理启动失败/异常退出时不能把工具指向没人监听的 ProxyAddr
+		// （所有目标请求都会 connection refused）：回退池/全局出口；严格模式
+		// 只在没有池/全局出口时失败关闭，不让真实 IP 漏出去。
+		if m.recorderDown.Load() {
+			if p := m.traffic.ProxyPoolPick(""); p != "" {
+				return p
+			}
+			m.mu.RLock()
+			g := m.globalProxy
+			m.mu.RUnlock()
+			if g != "" {
+				return g
+			}
+			if m.traffic.StrictEgress() {
+				return strictEgressBlockProxy
+			}
+			return ""
+		}
 		return m.traffic.ProxyAddr()
 	}
 	// 捕获关闭时池仍然生效：直接从池里挑一个出口注入 Agent 的 HTTP_PROXY。
@@ -1347,6 +1473,9 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.lifeCancel != nil {
+		m.lifeCancel() // 停掉录制代理重试循环等后台协程
+	}
 	if m.mihomo != nil {
 		_ = m.mihomo.Stop()
 	}

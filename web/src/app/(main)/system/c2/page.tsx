@@ -23,6 +23,8 @@ import {
 import { api } from "@/lib/api";
 import type { C2Config, ListenerSession, ListenerView } from "@/lib/types";
 
+import { C2NativeCard } from "./_components/c2-native-card";
+
 const MODE_LABEL: Record<string, string> = {
   direct: "直连（本机可达）",
   ssh: "SSH 中继托管",
@@ -165,6 +167,9 @@ export default function C2Page() {
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
+      {/* ── 原生 C2（脚本植入体） ── */}
+      <C2NativeCard />
+
       {/* ── C2 出口配置 ── */}
       <Card>
         <CardHeader>

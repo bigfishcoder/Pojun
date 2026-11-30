@@ -2985,3 +2985,110 @@ export interface ResourceStatus {
   };
   generated_at?: string;
 }
+
+/** 原生 C2 监听器（GET /api/c2n/listeners 行）。path_token 只在创建响应里出现。 */
+export interface C2NativeListener {
+  id: number;
+  task_id: number;
+  name: string;
+  kind: string;
+  bind_host: string;
+  port: number;
+  path_token?: string;
+  base_url: string;
+  status: string; // running / stopped / error
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** 原生 C2 会话（GET /api/c2n/sessions 行）。pending=待审批，rejected=终态。 */
+export interface C2NativeSession {
+  id: number;
+  listener_id: number;
+  session_id: string;
+  host: string;
+  username: string;
+  os: string;
+  arch: string;
+  pid: number;
+  remote_addr: string;
+  status: "pending" | "online" | "offline" | "rejected" | string;
+  first_seen: string;
+  last_seen: string;
+}
+
+/** 原生 C2 任务（GET /api/c2n/sessions/{id}/tasks 行）。 */
+export interface C2NativeTask {
+  id: number;
+  session_id: number;
+  command: string;
+  status: "pending" | "delivered" | "running" | "done" | "failed" | "cancelled" | string;
+  approval_status: "approved" | "required" | "rejected" | string;
+  output?: string;
+  output_truncated?: boolean;
+  error?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+/** 原生 C2 事件（GET /api/c2n/events 行）。 */
+export interface C2NativeEvent {
+  id: number;
+  listener_id?: number;
+  session_id?: number;
+  level: string;
+  category: string;
+  message: string;
+  created_at: string;
+}
+
+/** Payload Lab 模板（GET /api/payload-lab/templates 行）。 */
+export interface PayloadTemplate {
+  id: string;
+  name: string;
+  language: string;
+  ext: string;
+  description: string;
+  params: string[];
+}
+
+/** Payload Lab 自检发现（level: info | warn | high）。 */
+export interface PayloadFinding {
+  level: string;
+  rule: string;
+  message: string;
+  line?: number;
+}
+
+export interface PayloadScanResult {
+  findings: PayloadFinding[];
+  clean: boolean;
+}
+
+/** Payload Lab 构建结果（POST /api/payload-lab/build 的 result）。 */
+export interface PayloadBuildResult {
+  source: string;
+  sha256: string;
+  size: number;
+  template: string;
+  language: string;
+  ext: string;
+  encoders: string[];
+  scan: PayloadScanResult;
+  params: Record<string, string>;
+}
+
+/** Payload Lab 构建历史行（GET /api/payload-lab/builds 行）。 */
+export interface PayloadBuildRow {
+  id: number;
+  task_id: number;
+  template: string;
+  language: string;
+  encoders?: string[];
+  sha256: string;
+  size: number;
+  path: string;
+  created_by: string;
+  created_at: string;
+}

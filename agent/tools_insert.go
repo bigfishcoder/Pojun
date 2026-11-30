@@ -738,6 +738,12 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.kbSearch(), t.kbGet(), t.kbMarkUsed(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。
 		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
+		// 原生 C2（脚本植入体）：监听器/载荷/会话/审批/任务/事件——监听器与
+		// 载荷/任务类走 ask 审批（能力边界变更），查询类只读。
+		t.c2ListenerCreate(), t.c2ListenerStart(), t.c2ListenerStop(), t.c2Payload(),
+		t.c2Sessions(), t.c2SessionApprove(), t.c2Task(), t.c2Tasks(), t.c2TaskApprove(), t.c2TaskCancel(), t.c2Events(),
+		// Payload Lab：模板/编码/哈希/自检——生成走 ask 审批，查询/扫描只读。
+		t.payloadList(), t.payloadGenerate(), t.payloadScan(),
 		// http_probe（v0.4.27）：批量探活领域工具——替代逐条手写 curl（任务 5 实测
 		// Bash 占 tool_use 57%、curl 2750 次），一次往返拿整批紧凑摘要。
 		t.httpProbe(),
@@ -822,6 +828,11 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.viewImage(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。
 		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
+		// 原生 C2（脚本植入体）：监听器/载荷/会话/审批/任务/事件——能力变更类走 ask 审批。
+		t.c2ListenerCreate(), t.c2ListenerStart(), t.c2ListenerStop(), t.c2Payload(),
+		t.c2Sessions(), t.c2SessionApprove(), t.c2Task(), t.c2Tasks(), t.c2TaskApprove(), t.c2TaskCancel(), t.c2Events(),
+		// Payload Lab：模板/编码/哈希/自检——生成走 ask 审批。
+		t.payloadList(), t.payloadGenerate(), t.payloadScan(),
 		// auth_request：用资产上已登记的凭据组装带认证的请求（横向/越权验证的前提）。
 		t.authRequest(),
 		t.httpRequest(), t.sessionLogin(),

@@ -43,6 +43,13 @@ const (
 // 只拦删除，不禁读写——agent 仍要能往这些目录里写东西。
 var workspaceProtectedDirs = []string{"traffic", "evidence", "nuclei-templates"}
 
+// workspaceSecretNames 是平台自己的密钥/凭据文件：工作区**删除**必须拦截。
+// jwt.key 能自签登录 token，vault.key 是凭据保险库主密钥——通过文件管理器
+// 删掉它们等于破坏认证与加密根基（旧版本/手工放置在 data 根下时兜底）。
+var workspaceSecretNames = map[string]bool{
+	"vault.key": true, "jwt.key": true,
+}
+
 // wsProtected reports whether an absolute path is one of the protected system
 // directories (the directory itself, or anything under it).
 //
@@ -66,6 +73,26 @@ func (s *Server) wsProtected(abs string) bool {
 		}
 	}
 	return false
+}
+
+// wsSecret reports whether the path is a platform secret file (by basename after
+// symlink resolution, or anything under data/tls — key.pem/ca.key let an attacker
+// impersonate site certificates and reuse the ACME account key).
+func (s *Server) wsSecret(abs string) bool {
+	real, ok := evalExistingPath(abs)
+	if !ok {
+		return false // 不存在/不可解析的目标交给上层按 404 处理
+	}
+	if workspaceSecretNames[strings.ToLower(filepath.Base(real))] {
+		return true
+	}
+	// data/tls 下的 key.pem / ca.key 也是平台凭据：删走即可冒充站点证书、
+	// 复用 ACME 账号私钥，所以整棵目录按密钥处理（不只是按文件名）。
+	baseReal := filepath.Clean(s.m.dir)
+	if resolved, err := filepath.EvalSymlinks(baseReal); err == nil {
+		baseReal = filepath.Clean(resolved)
+	}
+	return pathWithin(filepath.Join(baseReal, "tls"), real)
 }
 
 // evalExistingPath resolves abs to its real path. The target itself may not
@@ -316,6 +343,10 @@ func (s *Server) wsDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.wsProtected(abs) {
 		writeErr(w, 403, "系统数据目录不可删除（"+strings.Join(workspaceProtectedDirs, " / ")+"）")
+		return
+	}
+	if s.wsSecret(abs) {
+		writeErr(w, 403, "平台密钥文件不可删除")
 		return
 	}
 	if _, err := os.Stat(abs); err != nil {

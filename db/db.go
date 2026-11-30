@@ -422,6 +422,16 @@ var builtinSkillVisibility = map[string][]string{
 	"mini-program": {"pentest", "worker"},
 	// 任务早期轻量威胁建模：规划者/主 Agent 定优先级，执行面按需引用。
 	"threat-modeling": {"planner", "mainagent", "pentest"},
+	// S2 下放（场景专项 7 件）：方向判断（规划者）+ 打法与取证（执行者）。
+	// 黑灰产/业务欺诈/支付：交付物是证据链，报告面（reporter）也要能读。
+	"blackgray-hunting":      {"planner", "pentest", "worker", "mainagent", "reporter"},
+	"business-fraud-testing": {"planner", "pentest", "worker", "mainagent", "reporter"},
+	"payment-security":       {"planner", "pentest", "worker", "reporter"},
+	// 中间件/云原生/网络服务/国产 OA：planner 用它派单，worker 执行时查细节。
+	"java-middleware-hunting":     {"planner", "pentest", "worker"},
+	"cloud-k8s-hunting":           {"planner", "pentest", "worker"},
+	"network-service-enumeration": {"planner", "pentest", "worker"},
+	"cn-oa-hunting":               {"planner", "pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

@@ -3,6 +3,27 @@
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
 ## [Unreleased]
+### 新增：原生 C2（脚本植入体）与 Payload Lab（载荷实验室）
+
+- **原生 C2**：HTTP Beacon 监听器（`c2/native`，kind=http）+ 脚本植入体（Windows 用
+  PowerShell 7、Linux 用 Python）。HMAC 注册签名 + AES-256-GCM 会话信封，注册时间窗+nonce、
+  会话单调 seq 防重放；会话密钥只在内存，服务重启后植入体自动重新注册。
+  管理面 `/api/c2n/*`、Agent 工具 `c2_*`、`/system/c2` 原生卡片（中文）。
+- **植入体注册审批（审计要求）**：注册只落 `pending`，必须在 C2 页（或
+  `c2_session_approve`）人工批准才上线；拒绝为终态并写事件。审批前植入体只能空转
+  （poll 永远拿不到任务）。心跳过期 online/pending 自动置离线，离线会话上的在途任务置 failed。
+- **监听器生命周期**：start/stop/error 状态机；并发启动幂等；服务重启时 error 监听器
+  也重试恢复；停止/删除会吊销载荷并把会话置 offline。
+- **载荷生成**：bootstrap secret 入凭据保险库，DB 只存哈希；脚本只返回一次，不落日志与事件。
+- **Payload Lab**：参数化模板（php/jsp/aspx/python/powershell/shell）+ 单层可逆编码
+  （base64/hex/xor）+ SHA-256 + 本地静态自检。自检闸门：含平台标识/私钥等 high 级发现
+  的生成物拒绝落盘（明文与编码产物都扫，防编码绕过）。只生成文件，不执行、不自动投递、
+  不内置 EDR 绕过。`/api/payload-lab/*`、`payload_*` 工具、`/system/payload-lab` 页。
+- **审批与拦截**：内置拦截规则 v6「[内置] 原生 C2 监听/载荷/任务」——监听器启停、
+  载荷生成、会话/任务审批、任务下发走 ask 人工确认；只读查询不走审批。
+- **默认行为零变化**：未配置 C2（无 PG 或保险库不可用）时不开端口、不起 goroutine，
+  所有 C2 API/工具返回未启用；新表全部幂等迁移（`IF NOT EXISTS`）。
+
 ### 新增：峰谷价调度与断网断电自动恢复（#99）
 
 - **峰谷调度**：`peak_valley_enabled` / `peak_start` / `peak_end` / `peak_timezone`（默认关闭）。

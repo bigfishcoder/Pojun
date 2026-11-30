@@ -39,6 +39,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { api } from "@/lib/api";
 import type { LLMProfile, Task } from "@/lib/types";
 
+import { PlanReviewSheet } from "./plan-review-sheet";
 import { AssetsTab } from "./_tabs/assets-tab";
 import { BroadcastTab } from "./_tabs/broadcast-tab";
 import { CoverageGraphTab } from "./_tabs/coverage-graph-tab";
@@ -305,6 +306,7 @@ function TaskDetailInner() {
 
   const [autopilot, setAutopilot] = React.useState(false);
   const [togglingAutopilot, setTogglingAutopilot] = React.useState(false);
+  const [planReviewOpen, setPlanReviewOpen] = React.useState(false);
 
   async function toggleAutopilot() {
     if (!task) return;
@@ -455,6 +457,16 @@ function TaskDetailInner() {
             <BotIcon className="size-4" />
             {autopilot ? "自主推进中" : "自主推进"}
           </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setPlanReviewOpen(true)}
+            disabled={terminal}
+            title="规划纠偏：调整优先级、暂停/恢复待领意图、纠偏或终止运行中意图，并把新方向作为提案交给规划者"
+          >
+            <BrainIcon className="size-4" />
+            规划纠偏
+          </Button>
           <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal}>
             {controlIcon}
             {controlLabel}
@@ -517,6 +529,7 @@ function TaskDetailInner() {
           <ReportTab taskId={id} />
         </TabsContent>
       </div>
+      <PlanReviewSheet taskId={id} open={planReviewOpen} onOpenChange={setPlanReviewOpen} />
     </Tabs>
   );
 }

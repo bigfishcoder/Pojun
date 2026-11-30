@@ -563,16 +563,60 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	// The overlay follows the conversation's effective profile: agent binding →
 	// conversation pin → global (only when the profile opted into inheritance).
 	ctx = agent.WithProfilePrompt(ctx, s.profilePromptForChat(c))
-	if _, err := ca.Chat(ctx, c.AgentKey, sessionID, msg, maxTurns, maxDuration, webSearch, emit); err != nil {
-		finishReason = err.Error()
+	var runErr error
+	if c.TaskID != nil && *c.TaskID > 0 {
+		// Task-bound conversation（规划纠偏）：挂载任务图谱与只读+控制面工具集。
+		runErr = s.runTaskConversationTurn(ctx, c, ca, msg, maxTurns, maxDuration, webSearch, emit)
+	} else {
+		_, runErr = ca.Chat(ctx, c.AgentKey, sessionID, msg, maxTurns, maxDuration, webSearch, emit)
+	}
+	if runErr != nil {
+		finishReason = runErr.Error()
 		if ctx.Err() == nil {
 			_, _ = pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "text", IsError: true,
-				Summary: "（出错：" + err.Error() + "）", Detail: err.Error()})
+				Summary: "（出错：" + runErr.Error() + "）", Detail: runErr.Error()})
 		}
 	} else {
 		finishStatus, finishReason = "completed", ""
 	}
 	_ = pg.TouchConversation(c.ID)
+}
+
+// runTaskConversationTurn mounts a task-bound conversation on its task and runs
+// one turn. The public build only mounts the plan-review control-plane thread
+//（规划纠偏）：kill/steer 回调直达引擎，hint/提案走任务自身的 planner 唤醒通道。
+func (s *Server) runTaskConversationTurn(ctx context.Context, c *db.Conversation, ca *agent.ChatAgent, msg string,
+	maxTurns int, maxDuration time.Duration, webSearch bool, emit func(db.Activity)) error {
+	if c.TaskID == nil || *c.TaskID <= 0 {
+		return errors.New("任务绑定会话缺少任务 id")
+	}
+	if c.AgentKey != "planreview" {
+		return errors.New("任务绑定会话当前仅支持规划纠偏（planreview）")
+	}
+	taskID := *c.TaskID
+	t, ok := s.m.Task(strconv.FormatInt(taskID, 10))
+	if !ok || t == nil || s.engine.IsDeleting(t.ID) {
+		return errors.New("任务已归档或正在删除，规划纠偏会话不可继续")
+	}
+	if isTerminalStatus(t.Status) {
+		return errors.New("任务已结束，规划纠偏会话不能继续发送；如需继续请先恢复任务")
+	}
+	spec := agent.TaskChatSpec{
+		TaskID: taskID,
+		Goal:   t.Goal,
+		Store:  t.Store,
+		// The chat page uploads attachments under sessions/conv-<id>/ and composes
+		// absolute paths from there; the task-chat CWD must match so those paths
+		// resolve on a follow-up turn.
+		WorkDir:    filepath.Join(s.m.dir, "sessions", s.convBusyKey(c.ID)),
+		SessionID:  fmt.Sprintf("exp%d-planreview-%d", t.Store.ID(), c.ID),
+		KillWork:   s.engine.KillWork,
+		SteerWork:  s.engine.SteerWork,
+		Notify:     t.Notify,
+		NotifyHint: t.NotifyHint,
+	}
+	_, err := ca.ChatInTask(ctx, c.AgentKey, spec, msg, maxTurns, maxDuration, webSearch, emit)
+	return err
 }
 
 // triggerBehavior is an agent's cached P3 trigger post-processing策略 (see the

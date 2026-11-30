@@ -943,6 +943,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/control/batch", s.controlTasksBatch)
 	mux.HandleFunc("POST /api/tasks/batch", s.createTasksBatch)
 	mux.HandleFunc("GET /api/sidebar-status", s.sidebarStatus)
+	mux.HandleFunc("GET /api/tasks/{id}/plan-review", s.planReviewGet)
+	mux.HandleFunc("POST /api/tasks/{id}/plan-review", s.planReviewCreate)
 	mux.HandleFunc("GET /api/task-archives", s.listTaskArchives)
 	mux.HandleFunc("GET /api/task-archives/{id}", s.getTaskArchive)
 	mux.HandleFunc("POST /api/tasks/{id}/archive", s.queueTaskArchive)

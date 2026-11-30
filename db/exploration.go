@@ -484,6 +484,28 @@ WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state=$4`, state, id, s.
 	return n == 1, err
 }
 
+// SetIntentPriority re-ranks one live (open/running/paused) intent. Used by the
+// plan-review conversation; the frontier lease query orders by priority so the
+// change takes effect on the next claim without touching execution state.
+// Returns false when the intent is not in a re-rankable state.
+func (s *ExplorationStore) SetIntentPriority(id int64, priority int) (bool, error) {
+	if priority < 0 {
+		priority = 0
+	}
+	if priority > 10 {
+		priority = 10
+	}
+	res, err := s.db.Exec(`UPDATE exploration_nodes
+SET priority=$1, content_version=content_version+1, updated_at=now()
+WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state IN ('open','running','paused')`,
+		priority, id, s.expID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // IntentCleanup summarizes the blackboard records removed when a user cancels
 // one worker intent. Global assets and traffic are deliberately not part of this
 // operation; exploration anchors disappear only because their owning nodes do.

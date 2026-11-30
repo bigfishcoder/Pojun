@@ -31,6 +31,7 @@ import type {
   CompanyScopeRule,
   Conversation,
   ConvTokenSummary,
+  PlanReviewState,
   CoverageAssetRefs,
   CoverageGraphData,
   DailyTokenBucket,
@@ -410,6 +411,9 @@ export const api = {
     ),
   // 侧栏态势（S2）：低频轮询计数。
   sidebarStatus: () => get<{ tasks_running: number; proxy_usable: number }>("/sidebar-status"),
+  // 规划纠偏（S2）：任务绑定会话（幂等复用同一条线程）+ 当前计划快照。
+  getTaskPlanReview: (taskId: string) => get<PlanReviewState>(`/tasks/${encodeURIComponent(taskId)}/plan-review`),
+  startTaskPlanReview: (taskId: string) => post<PlanReviewState>(`/tasks/${encodeURIComponent(taskId)}/plan-review`, {}),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),

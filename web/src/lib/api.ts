@@ -72,6 +72,8 @@ import type {
   KnowledgeRetrievalStats,
   LLMPoolStatus,
   LLMProfile,
+  LLMQuotasResponse,
+  LLMQuotaView,
   LLMRecordDetail,
   LLMRecordItem,
   LLMRetryOverride,
@@ -1416,6 +1418,23 @@ export const api = {
     ),
   // 轮询链的实际顺序 + 各配置的熔断状态。
   llmPool: () => get<LLMPoolStatus>("/llm/pool"),
+  // 额度卡片（v0.11 移植）：一次取全部配置的模板识别、缓存结果与本地 5h/7d 用量。
+  llmQuotas: () => get<LLMQuotasResponse>("/llm/quotas"),
+  saveLLMQuota: (
+    profileId: number,
+    p: {
+      template?: string;
+      enabled?: boolean;
+      interval_minutes?: number;
+      account_id?: string;
+      credential?: string;
+      clear_credential?: boolean;
+    },
+  ) => post<{ ok: boolean }>(`/llm/profiles/${profileId}/quota`, p),
+  refreshLLMQuota: (profileId: number) =>
+    post<{ ok: boolean; error?: string; quota: LLMQuotaView }>(`/llm/profiles/${profileId}/quota/refresh`, {}),
+  refreshAllLLMQuotas: () =>
+    post<{ ok: boolean; refreshed: number; failed: number; quotas: LLMQuotaView[] }>("/llm/quotas/refresh", {}),
   // 清除熔断，让下一次调用立刻重试该配置；不传 id = 全部清除。
   resetLLMPool: (id?: string) => post<LLMPoolStatus>("/llm/pool/reset", { id: id ? Number(id) : 0 }),
   // 全局重试策略（五层各自的次数+间隔）。全 0 = 全部走内置默认。

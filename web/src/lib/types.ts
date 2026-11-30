@@ -3091,4 +3091,70 @@ export interface PayloadBuildRow {
   path: string;
   created_by: string;
   created_at: string;
+// ─── LLM 额度卡片（v0.11 移植）───
+}
+export interface LLMQuotaWindow {
+  key: string;
+  label: string;
+  // 已用百分比（0–100）；卡片按「剩余 = 100 - utilization」展示。
+  utilization: number;
+  resets_at?: string;
+  used_value_usd?: number;
+  limit_value_usd?: number;
+}
+
+export interface LLMQuotaBalance {
+  remaining?: number;
+  used?: number;
+  total?: number;
+  unit?: string;
+}
+
+export interface LLMQuotaSnapshot {
+  plan?: string;
+  windows?: LLMQuotaWindow[];
+  balance?: LLMQuotaBalance;
+}
+
+export interface LLMQuotaLocalWindow {
+  calls: number;
+  tokens: number;
+  cost_usd: number;
+  cost_known: boolean;
+}
+
+export interface LLMQuotaView {
+  profile_id: number;
+  profile_name: string;
+  template: string;
+  detected_template: string;
+  template_explicit: boolean;
+  enabled: boolean;
+  interval_minutes: number;
+  account_id?: string;
+  credential_hint?: string;
+  status: "" | "ok" | "error" | "no_plan" | "disabled";
+  error?: string;
+  snapshot?: LLMQuotaSnapshot | null;
+  fetched_at?: string;
+  local_5h: LLMQuotaLocalWindow;
+  local_7d: LLMQuotaLocalWindow;
+}
+
+export interface LLMQuotaTemplateMeta {
+  id: string;
+  label: string;
+  needs_credential: boolean;
+  credential_label?: string;
+  needs_account_id: boolean;
+  account_id_label?: string;
+  auto_detect: boolean;
+  show_balance: boolean;
+  uses_profile_api_key: boolean;
+  credential_required: boolean;
+}
+
+export interface LLMQuotasResponse {
+  quotas: LLMQuotaView[];
+  templates: LLMQuotaTemplateMeta[];
 }

@@ -55,6 +55,7 @@ import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from 
 import { cn } from "@/lib/utils";
 
 import { ProfileSheet } from "./_components/profile-sheet";
+import { LLMQuotaPanel } from "./_components/quota";
 import { RetryPolicyPanel } from "./_components/retry";
 import { humanizeTestError } from "./_components/shared";
 
@@ -438,6 +439,7 @@ export default function LLMPage() {
         <TabsList>
           <TabsTrigger value="profiles">模型配置</TabsTrigger>
           <TabsTrigger value="retry">重试与退避</TabsTrigger>
+          <TabsTrigger value="quota">额度</TabsTrigger>
         </TabsList>
 
         <TabsContent value="profiles" className="mt-4">
@@ -568,6 +570,10 @@ export default function LLMPage() {
 
         <TabsContent value="retry" className="mt-4">
           <RetryPolicyPanel />
+        </TabsContent>
+
+        <TabsContent value="quota" className="mt-4">
+          <LLMQuotaPanel profiles={profiles} />
         </TabsContent>
       </Tabs>
 

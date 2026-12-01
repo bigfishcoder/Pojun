@@ -3,6 +3,24 @@
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
 ## [Unreleased]
+### 新增：资产测绘/空间引擎官方 MCP 预设（#103）
+
+- **MCP 页新增 3 个官方资产测绘预设**（issue #103）：
+  - **Quake（360 Quake 官方托管 MCP）**：`https://quake.360.net/mcp/`（Streamable
+    HTTP），请求头 `X-QuakeToken` 认证；实测 tools/list 返回 13 个工具（服务资产检索/
+    聚合、企业与单位资产查询、扫描任务历史等）。
+  - **Censys（官方托管 MCP）**：`https://mcp.platform.censys.io/platform/mcp/`，请求头
+    `Authorization: Bearer <PAT>` + `X-Organization-ID`；12 个工具按官方文档收录（该
+    server 列工具也要认证，填好 Key 后刷新即可见）。
+  - **ZoomEye（知道创宇官方 MCP）**：官方 PyPI 包 `mcp-server-zoomeye`（zoomeye-ai/
+    mcp_zoomeye），`uvx` 拉起，env `ZOOMEYE_API_KEY`；实测无 Key 也可 tools/list（3 个
+    工具：zoomeye_search / zoomeye_vuldb_by_id / zoomeye_vuldb_by_keyword）。
+- **只填 Key 即可用**：预设会预填环境变量/请求头模板，用户补值保存即可；预设仍是表单
+  模板（同 FOFA），保存前不落库、默认不启用，不覆盖用户已有配置。
+- **未收录**：Shodan（npm `@shodan/mcp` 不存在、SHODAN 官方 GitHub 无 MCP 仓库）与
+  奇安信鹰图 Hunter（官方仅发布威胁情报 MCP，鹰图暂无）——两者暂无官方 MCP server，
+  按「尽量官方、不造非官方包装」原则待后续适配。
+
 ### 新增：原生 C2（脚本植入体）与 Payload Lab（载荷实验室）
 
 - **原生 C2**：HTTP Beacon 监听器（`c2/native`，kind=http）+ 脚本植入体（Windows 用

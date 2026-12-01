@@ -64,6 +64,8 @@ type MCPPreset = {
   args?: string;
   url?: string;
   requires?: string; // 运行前提提示
+  env?: string; // 预填的环境变量/请求头模板（每行 KEY=VALUE，用户补值即可用）
+  tools?: string[]; // 官方 server 的工具清单（连接后以实际发现为准）
 };
 
 const mcpPresets: MCPPreset[] = [
@@ -147,6 +149,72 @@ const mcpPresets: MCPPreset[] = [
     args: "--directory mcp-servers/fofa run python fofa.py",
     requires: "需 uv（--with-tools 已装）；环境变量填 FOFA_EMAIL/FOFA_KEY",
   },
+  // 以下三个为资产测绘/空间引擎的官方 MCP（issue #103）：
+  // - Quake / Censys 是官方托管（Streamable HTTP），env 即认证请求头；
+  // - ZoomEye 是官方 PyPI 包（zoomeye-ai/mcp_zoomeye），uvx 直接拉起。
+  // 均只填 Key 即可用；预设只是表单模板，保存前不落库，不会覆盖用户已有配置。
+  {
+    name: "quake",
+    title: "Quake 资产测绘",
+    description:
+      "360 Quake 官方 MCP：按 DSL 搜 IP/端口/域名/服务资产，聚合统计、企业与单位资产查询、扫描任务历史。",
+    transport: "http",
+    url: "https://quake.360.net/mcp/",
+    requires: "请求头填 X-QuakeToken=<个人中心 API Token>；按平台积分计费",
+    env: "X-QuakeToken=",
+    tools: [
+      "quake_service_data",
+      "quake_service_aggregation",
+      "compound_expand",
+      "compound_expand_status",
+      "compound_expand_result",
+      "scan_task_history",
+      "runtime_scan_result",
+      "scan_target",
+      "quake_company_asset_search",
+      "quake_company_asset_aggregation",
+      "quake_company_unit_search",
+      "quake_company_unit_aggregation",
+      "quake_company_business_info_search",
+    ],
+  },
+  {
+    name: "censys",
+    title: "Censys 资产测绘",
+    description:
+      "Censys 官方托管 MCP：自然语言转 CenQL 搜互联网资产、主机暴露面分析、CVE 影响排查与查询语法辅助。",
+    transport: "http",
+    url: "https://mcp.platform.censys.io/platform/mcp/",
+    requires:
+      "请求头填 Authorization=Bearer <个人访问令牌> 与 X-Organization-ID=<组织ID>；该 server 列工具也要认证，填好后点「刷新」",
+    env: "Authorization=Bearer \nX-Organization-ID=",
+    tools: [
+      "investigate_host",
+      "discover_attack_surface",
+      "retrieve_cve_details",
+      "investigate_cve",
+      "validate_censys_query",
+      "generate_query",
+      "generate_and_search_query",
+      "search_field_help",
+      "get_query_examples",
+      "list_available_data_definition_groups",
+      "list_available_data_definitions",
+      "get_data_definition",
+    ],
+  },
+  {
+    name: "zoomeye",
+    title: "ZoomEye 资产测绘",
+    description:
+      "知道创宇 ZoomEye 官方 MCP：按 dork 搜主机/Web 资产（IPv4/IPv6/网站），附漏洞库按编号或关键词查询。",
+    transport: "stdio",
+    command: "uvx",
+    args: "mcp-server-zoomeye",
+    requires: "需 uv（--with-tools 已装，首次 uvx 自动拉包）；环境变量填 ZOOMEYE_API_KEY",
+    env: "ZOOMEYE_API_KEY=",
+    tools: ["zoomeye_search", "zoomeye_vuldb_by_id", "zoomeye_vuldb_by_keyword"],
+  },
   {
     name: "context7",
     title: "Context7 文档检索",
@@ -200,6 +268,9 @@ export default function MCPPage() {
   const [deleting, setDeleting] = React.useState(false);
   const [tab, setTab] = React.useState<"config" | "tools">("config");
   const [form, setForm] = React.useState<FormState>(emptyForm);
+  // 预设带来的 Key 变量名模板与官方工具清单（只在「从预设添加」时有值）。
+  const [presetEnv, setPresetEnv] = React.useState("");
+  const [presetTools, setPresetTools] = React.useState<string[]>([]);
   const [saving, setSaving] = React.useState(false);
   const [tools, setTools] = React.useState<MCPTool[]>([]);
   const [toolsLoading, setToolsLoading] = React.useState(false);
@@ -250,6 +321,8 @@ export default function MCPPage() {
   function openAdd() {
     setEditing(null);
     setForm(emptyForm);
+    setPresetEnv("");
+    setPresetTools([]);
     setTools([]);
     setTab("config");
     setOpen(true);
@@ -263,9 +336,12 @@ export default function MCPPage() {
       command: p.command ?? "",
       args: p.args ?? "",
       url: p.url ?? "",
-      env: "",
+      env: p.env ?? "",
       insecure: false,
     });
+    // 记住该预设声明的 Key 变量名与官方工具清单，供表单下方提示展示。
+    setPresetEnv(p.env ?? "");
+    setPresetTools(p.tools ?? []);
     setTools([]);
     setTab("config");
     setOpen(true);
@@ -282,6 +358,8 @@ export default function MCPPage() {
       env: envToText(s.env),
       insecure: s.insecure ?? false,
     });
+    setPresetEnv("");
+    setPresetTools([]);
     setTab("config");
     setOpen(true);
     loadTools(s.id);
@@ -491,6 +569,18 @@ export default function MCPPage() {
             value={form.env}
             onChange={(e) => setF({ env: e.target.value })}
           />
+          {presetEnv ? (
+            <p className="text-muted-foreground text-xs">
+              补全预设模板「<code className="font-mono">{presetEnv.trim()}</code>
+              」的值即可；无需的变量行可删掉。
+            </p>
+          ) : null}
+          {presetTools.length > 0 ? (
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              官方工具（连接后以实际发现为准）：
+              <span className="font-mono">{presetTools.join("、")}</span>
+            </p>
+          ) : null}
         </div>
       </div>
     );
@@ -557,6 +647,11 @@ export default function MCPPage() {
               </span>
               {p.requires ? (
                 <span className="text-[11px] text-muted-foreground/80">{p.requires}</span>
+              ) : null}
+              {p.tools?.length ? (
+                <span className="text-[11px] text-muted-foreground/80">
+                  官方工具 {p.tools.length} 个
+                </span>
               ) : null}
             </button>
           ))}

@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { ArchiveIcon, ArrowLeftIcon, BotIcon, BrainIcon, CheckIcon, CircleAlertIcon, PauseIcon, PlayIcon } from "lucide-react";
+import { ArchiveIcon, ArrowLeftIcon, BotIcon, BrainIcon, CheckIcon, CircleAlertIcon, PauseIcon, PlayIcon, RotateCcwIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
@@ -214,6 +214,8 @@ function TaskDetailInner() {
   const [interceptPendingCount, setInterceptPendingCount] = React.useState(0);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [archiving, setArchiving] = React.useState(false);
+  const [restarting, setRestarting] = React.useState(false);
+  const [restartOpen, setRestartOpen] = React.useState(false);
 
   React.useEffect(() => {
     api
@@ -350,6 +352,25 @@ function TaskDetailInner() {
     }
   }
 
+  // 超时任务重启（issue #110）：timeout → running 续跑，图谱/发现保留。
+  // 后端对非 timeout 状态返回 409 兜底重复点击，这里照常 load() 回显最新状态。
+  async function restartTask() {
+    if (!task || restarting) return;
+    setRestarting(true);
+    try {
+      const result = await api.restartTask(task.id);
+      toast.success(
+        `任务已重新启动${result.reset_intents > 0 ? `，${result.reset_intents} 条残留意图已重置` : ""}`,
+      );
+      setRestartOpen(false);
+      load();
+    } catch (e) {
+      toast.error(`重新启动失败：${(e as Error).message}`);
+    } finally {
+      setRestarting(false);
+    }
+  }
+
   if (!task) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
@@ -471,6 +492,39 @@ function TaskDetailInner() {
             {controlIcon}
             {controlLabel}
           </Button>
+          {/* 超时任务重启（issue #110）：仅 timeout 渲染；AlertDialog 二次确认。 */}
+          {task.status === "timeout" && (
+            <AlertDialog open={restartOpen} onOpenChange={(next) => !restarting && setRestartOpen(next)}>
+              <AlertDialogTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={restarting}
+                  aria-label={`重新启动超时任务 #${task.id}`}
+                  title="重新启动：超时预算重置后继续探索，图谱与发现保留"
+                >
+                  <RotateCcwIcon data-icon="inline-start" />
+                  重新启动
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>重新启动超时任务 #{task.id}？</AlertDialogTitle>
+                  <AlertDialogDescription className="[overflow-wrap:anywhere]">
+                    任务将从超时状态复位为运行中并重新开始探索：超时预算重新计时，残留的进行中意图会被重置为待领。
+                    探索图谱、事实、漏洞与资产全部保留，重启原因与旧的超时预算会记入任务描述。
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={restarting}>取消</AlertDialogCancel>
+                  <AlertDialogAction disabled={restarting} onClick={() => void restartTask()}>
+                    {restarting && <Spinner data-icon="inline-start" />}
+                    确认重启
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
         </div>
         {/* 手机端第二行：状态/模型/归档（桌面在首行） */}
         <div className="flex flex-wrap items-center gap-2 sm:hidden">

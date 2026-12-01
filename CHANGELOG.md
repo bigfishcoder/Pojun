@@ -20,8 +20,18 @@
 - **未收录**：Shodan（npm `@shodan/mcp` 不存在、SHODAN 官方 GitHub 无 MCP 仓库）与
   奇安信鹰图 Hunter（官方仅发布威胁情报 MCP，鹰图暂无）——两者暂无官方 MCP server，
   按「尽量官方、不造非官方包装」原则待后续适配。
+### 新增：超时任务重启（#110）
 
-### 新增：原生 C2（脚本植入体）与 Payload Lab（载荷实验室）
+- **POST `/api/tasks/{id}/restart`**：仅 `timeout` 状态的任务可重启；复位 status→running、
+  paused/queued/peak_hold 全清、first_run_at/deadline_at/completed_at 置空后由引擎重新起跑
+  （planner/worker 循环 + deadline 协调器重新登记，超时预算从头再算）。
+- **上下文零丢失**：exploration_id 与探索图（fact/finding/资产/证据）全部保留；残留 running
+  意图复位为 open（复用 `ResetRunningIntents`）；重启前把旧 timeout_seconds、已完成规划轮数
+  写入任务描述与探索图 fact，planner 据此知道这是延续而非新任务。
+- **幂等**：DB 层 `WHERE status='timeout'` 原子守卫，重复点击只有一个赢家，其余返回 409。
+- **UI**：任务列表行内与详情页对 timeout 任务显示「重新启动」按钮（AlertDialog 二次确认）。
+- **默认行为零变化**：不重启的任务完全不受影响；done/failed 仍不可重启。
+原生 C2（脚本植入体）与 Payload Lab（载荷实验室）
 
 - **原生 C2**：HTTP Beacon 监听器（`c2/native`，kind=http）+ 脚本植入体（Windows 用
   PowerShell 7、Linux 用 Python）。HMAC 注册签名 + AES-256-GCM 会话信封，注册时间窗+nonce、

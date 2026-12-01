@@ -33,6 +33,7 @@ import {
   PinOffIcon,
   PlayIcon,
   PlusIcon,
+  RotateCcwIcon,
   SaveIcon,
   SearchIcon,
   SlidersHorizontalIcon,
@@ -723,6 +724,25 @@ export default function TasksPage() {
     [load],
   );
 
+  // restartTask 是超时任务的「重新启动」：timeout → running 续跑，图谱/发现全部保留。
+  // 重复点击由后端原子守卫兜底（非 timeout 状态返回 409），这里照常刷新列表回显。
+  const restartTask = React.useCallback(
+    async (id: string) => {
+      try {
+        const result = await api.restartTask(id);
+        toast.success(
+          `任务 #${id} 已重新启动${result.reset_intents > 0 ? `，${result.reset_intents} 条残留意图已重置` : ""}`,
+        );
+      } catch (e) {
+        toast.error(`重新启动失败：${(e as Error).message}`);
+      } finally {
+        lastRef.current = "";
+        load();
+      }
+    },
+    [load],
+  );
+
   const toggleTaskPinned = React.useCallback(
     async (task: Task) => {
       const pinned = taskIsPinned(task);
@@ -1109,6 +1129,7 @@ export default function TasksPage() {
                       nowSec={task.status === "running" ? nowSec : 0}
                       onDelete={deleteTask}
                       onControl={controlTask}
+                      onRestart={restartTask}
                       onRename={renameTask}
                       onTogglePinned={toggleTaskPinned}
                       onArchive={queueTaskArchive}
@@ -1182,6 +1203,7 @@ export default function TasksPage() {
                       nowSec={task.status === "running" ? nowSec : 0}
                       onDelete={deleteTask}
                       onControl={controlTask}
+                      onRestart={restartTask}
                       onRename={renameTask}
                       onTogglePinned={toggleTaskPinned}
                       onArchive={queueTaskArchive}
@@ -1359,6 +1381,7 @@ const TaskRow = React.memo(function TaskRow({
   nowSec,
   onDelete,
   onControl,
+  onRestart,
   onRename,
   onTogglePinned,
   onArchive,
@@ -1369,6 +1392,7 @@ const TaskRow = React.memo(function TaskRow({
   nowSec: number;
   onDelete: (id: string, options: DeleteTaskOptions) => Promise<void>;
   onControl: (id: string, action: "pause" | "resume") => Promise<void>;
+  onRestart: (id: string) => Promise<void>;
   onRename: (task: Task, name: string) => Promise<void>;
   onTogglePinned: (task: Task) => Promise<void>;
   onArchive: (task: Task) => Promise<void>;
@@ -1502,6 +1526,7 @@ const TaskRow = React.memo(function TaskRow({
             </Link>
           </Button>
           <TaskControlButton task={task} onControl={onControl} />
+          {task.status === "timeout" && <TaskRestartAction task={task} onRestart={onRestart} />}
           <TaskPinAction task={task} onTogglePinned={onTogglePinned} />
           <TaskArchiveAction task={task} onArchive={onArchive} />
           <DeleteTaskDialog task={task} onDelete={onDelete} />
@@ -1519,6 +1544,7 @@ function TaskMobileCard({
   nowSec,
   onDelete,
   onControl,
+  onRestart,
   onRename,
   onTogglePinned,
   onArchive,
@@ -1529,6 +1555,7 @@ function TaskMobileCard({
   nowSec: number;
   onDelete: (id: string, options: DeleteTaskOptions) => Promise<void>;
   onControl: (id: string, action: "pause" | "resume") => Promise<void>;
+  onRestart: (id: string) => Promise<void>;
   onRename: (task: Task, name: string) => Promise<void>;
   onTogglePinned: (task: Task) => Promise<void>;
   onArchive: (task: Task) => Promise<void>;
@@ -1612,11 +1639,69 @@ function TaskMobileCard({
           </Link>
         </Button>
         <TaskControlButton task={task} onControl={onControl} />
+        {task.status === "timeout" && <TaskRestartAction task={task} onRestart={onRestart} />}
         <TaskPinAction task={task} onTogglePinned={onTogglePinned} />
         <TaskArchiveAction task={task} onArchive={onArchive} />
         <DeleteTaskDialog task={task} onDelete={onDelete} />
       </div>
     </div>
+  );
+}
+
+// TaskRestartAction 是超时任务的「重新启动」入口（issue #110）。仅 timeout 状态
+// 渲染（调用方已按状态挂载）。AlertDialog 二次确认：重启会把任务复位为 running
+// 继续探索，图谱/发现保留，但超时预算从头再算——值得让用户停一秒。
+function TaskRestartAction({
+  task,
+  onRestart,
+}: {
+  task: Task;
+  onRestart: (id: string) => Promise<void>;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [pending, setPending] = React.useState(false);
+  return (
+    <AlertDialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
+      <AlertDialogTrigger asChild>
+        <Button
+          size="icon"
+          variant="ghost"
+          disabled={pending}
+          aria-label={`重新启动超时任务 #${task.id}`}
+          title="重新启动：超时预算重置后继续探索，图谱与发现保留"
+        >
+          <RotateCcwIcon />
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>重新启动超时任务 #{task.id}？</AlertDialogTitle>
+          <AlertDialogDescription className="[overflow-wrap:anywhere]">
+            任务将从超时状态复位为运行中并重新开始探索：超时预算重新计时，残留的进行中意图会被重置为待领。探索图谱、
+            事实、漏洞与资产全部保留，重启原因与旧的超时预算会记入任务描述。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending}>取消</AlertDialogCancel>
+          <AlertDialogAction
+            disabled={pending}
+            onClick={async (event) => {
+              event.preventDefault();
+              setPending(true);
+              try {
+                await onRestart(task.id);
+                setOpen(false);
+              } finally {
+                setPending(false);
+              }
+            }}
+          >
+            {pending && <Spinner data-icon="inline-start" />}
+            确认重启
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

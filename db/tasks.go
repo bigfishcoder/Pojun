@@ -571,6 +571,46 @@ UPDATE tasks
 	return deadline, err
 }
 
+// RestartTimeoutTask flips ONE timeout task back to a runnable state (issue #110:
+// 超时任务此前不可逆，只能新开任务关联旧任务).
+//
+// The WHERE status='timeout' guard is the idempotency gate: concurrent double
+// clicks resolve to a single winner, and every later caller sees no rows affected
+// (won=false) instead of re-applying side effects.
+//
+// Reset fields (design contract): status→running, paused/paused_at cleared,
+// queued/queued_at/queue_mode cleared, peak_hold/peak_hold_at cleared,
+// first_run_at/deadline_at/completed_at nulled, autopilot_extensions zeroed.
+// restartNote (non-empty) is appended to description so the UI and the planner
+// context both record that this is a continuation of the same task, not a new one.
+//
+// Preserved by design: exploration_id and the whole exploration graph —
+// findings/facts/assets/evidence are untouched. Residual 'running' intents are
+// reset separately via ExplorationStore.ResetRunningIntents (same as the startup
+// path); they cannot be folded in here because they live in another table.
+func (d *DB) RestartTimeoutTask(id int64, restartNote string) (bool, error) {
+	res, err := d.Exec(`UPDATE tasks SET
+	status='running',
+	completed_at=NULL,
+	paused=false,
+	paused_at=NULL,
+	queued=false,
+	queued_at=NULL,
+	queue_mode='',
+	peak_hold=false,
+	peak_hold_at=NULL,
+	first_run_at=NULL,
+	deadline_at=NULL,
+	autopilot_extensions=0,
+	description=CASE WHEN $2='' THEN description ELSE description || $2 END
+WHERE id=$1 AND deleted_at IS NULL AND status='timeout'`, id, restartNote)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 // DeleteTask preserves the historical behavior: remove the task and its
 // exploration subgraph while retaining global assets.
 func (d *DB) DeleteTask(id int64) error {

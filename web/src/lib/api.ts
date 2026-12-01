@@ -508,6 +508,12 @@ export const api = {
   deleteTask: (id: string, options: DeleteTaskOptions) => del<DeleteTaskResult>(`/tasks/${id}`, options),
   controlTask: (id: string, action: "pause" | "resume") =>
     post<{ id: string; paused: boolean; queued: boolean; status: string }>(`/tasks/${id}/control`, { action }),
+  // 超时任务重启（issue #110）：仅 timeout 状态可重启，重置为 running 续跑（图谱/发现保留）。
+  restartTask: (id: string) =>
+    post<{ id: string; status: string; queued: boolean; reset_intents: number; timeout_seconds: number }>(
+      `/tasks/${encodeURIComponent(id)}/restart`,
+      {},
+    ),
   setTaskAutopilot: (id: string, enabled: boolean, resume: boolean) =>
     post<{ ok: boolean; autopilot: boolean; resumed: boolean; status: string }>(`/tasks/${id}/autopilot`, { enabled, resume }),
   controlTasksBatch: (taskIds: string[], action: "pause" | "resume") =>

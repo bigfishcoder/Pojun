@@ -2141,6 +2141,60 @@ func (m *Manager) SetTaskStatusGuarded(id, status string) (won bool, err error) 
 	return true, nil
 }
 
+// RestartTimeoutTask flips a timeout task back to running (issue #110) and
+// mirrors the committed row on the live handle. The DB UPDATE is guarded by
+// status='timeout', so concurrent restart requests resolve to a single winner
+// (won=false for the losers — no duplicate side effects). The appended
+// restartNote keeps the old timeout budget / completed-round history in the task
+// description so planner context and the UI both show this is a continuation.
+func (m *Manager) RestartTimeoutTask(id, restartNote string) (bool, error) {
+	m.taskStateMu.Lock()
+	defer m.taskStateMu.Unlock()
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return false, err
+	}
+	won, err := m.pg.RestartTimeoutTask(n, restartNote)
+	if err != nil || !won {
+		return won, err
+	}
+	// Re-read the committed row so the in-memory mirror matches the DB exactly
+	// (description grew by restartNote; clocks/queue/hold flags all cleared).
+	pt, err := m.pg.GetTask(n)
+	if err != nil {
+		return true, err
+	}
+	m.mu.Lock()
+	if t := m.tasks[id]; t != nil && pt != nil {
+		t.Description = pt.Description
+		t.updateLifecycle(func(state *taskLifecycleState) {
+			state.Status = pt.Status
+			state.Paused = pt.Paused
+			state.Queued = pt.Queued
+			state.QueuedAt = 0
+			if pt.QueuedAt != nil {
+				state.QueuedAt = pt.QueuedAt.UnixNano()
+			}
+			state.QueueMode = pt.QueueMode
+			state.PeakHold = pt.PeakHold
+			state.CompletedAt = 0
+			if pt.CompletedAt != nil {
+				state.CompletedAt = pt.CompletedAt.Unix()
+			}
+			state.FirstRunAt = 0
+			if pt.FirstRunAt != nil {
+				state.FirstRunAt = pt.FirstRunAt.Unix()
+			}
+			state.DeadlineAt = 0
+			if pt.DeadlineAt != nil {
+				state.DeadlineAt = pt.DeadlineAt.Unix()
+			}
+		})
+	}
+	m.mu.Unlock()
+	return true, nil
+}
+
 // SetTaskStatus persists a task's lifecycle status (e.g. "done") and reflects it
 // on the in-memory handle so the derived DTO status shows it without a reload.
 func (m *Manager) SetTaskStatus(id, status string) error {

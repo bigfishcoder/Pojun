@@ -14,14 +14,51 @@
 package hosttools
 
 import (
+	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+// init 在包加载时补充 PATH，确保 exec.LookPath 能找到 Homebrew / usr/local/bin
+// 等常见安装目录的工具（macOS LaunchAgent / SSH 非交互启动只有 /usr/bin:/bin 等）。
+func init() {
+	augmentPATH()
+}
+
+// augmentPATH 把常见安装目录追加到进程 PATH。幂等：已在 PATH 里的不重复。
+func augmentPATH() {
+	extra := []string{
+		"/usr/local/bin",
+		"/usr/local/sbin",
+		"/opt/homebrew/bin",
+		"/opt/homebrew/sbin",
+		"/snap/bin",
+	}
+	present := map[string]bool{}
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		present[d] = true
+	}
+	var added []string
+	for _, d := range extra {
+		if present[d] {
+			continue
+		}
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			added = append(added, d)
+			present[d] = true
+		}
+	}
+	if len(added) > 0 {
+		os.Setenv("PATH", strings.Join(added, ":")+":"+os.Getenv("PATH"))
+		log.Printf("[hosttools] PATH 已补充: %s", strings.Join(added, ":"))
+	}
+}
 
 // Kind 安装方式。manual = 官方只提供交互式安装器,不做一键。
 type Kind string

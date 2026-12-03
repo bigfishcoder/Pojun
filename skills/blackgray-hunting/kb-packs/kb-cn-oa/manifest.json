@@ -9,5 +9,6 @@
     "https://www.cnvd.org.cn/",
     "https://www.cnnvd.org.cn/"
   ],
-  "entry_count": 12
+  "entry_count": 12,
+  "sha256": "4f4aba1699307a22a894ecfbc4661e23991145b99a9eb82ac1dbb56742ba4a1a"
 }

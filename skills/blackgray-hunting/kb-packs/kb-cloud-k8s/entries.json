@@ -1,6 +1,6 @@
 [
   {
-    "title": "AWS IMDS 凭据链验证",
+    "title": "AWS IMDS 凭据链拿取",
     "description": "通过 SSRF/容器内访问实例元数据，确认角色与临时凭据，并用只读 API 验证权限。",
     "detail": "步骤：1) 访问 169.254.169.254/latest/meta-data/；2) 取 iam/security-credentials/ 角色名与凭据 JSON；3) 用 AWS CLI 只读验证（sts get-caller-identity、s3 ls）；4) 记录权限边界。误报：IMDSv2 强制（需 token）、网络策略阻断。",
     "commands": [
@@ -19,7 +19,7 @@
     "source": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html"
   },
   {
-    "title": "AWS S3 桶配置错误验证",
+    "title": "AWS S3 桶配置错误利用",
     "description": "检查公开读/写、列出对象、静态网站托管与 ACL，区分设计公开与误配。",
     "detail": "步骤：1) 从页面/JS/响应头收集 bucket 名；2) GET /?list-type=2 判断可列出；3) 读取对象确认敏感数据；4) 测试 PUT 需谨慎。验证：匿名可列出/读取非公开对象。误报：CDN 公开静态资源、桶策略允许公开读。",
     "commands": [
@@ -38,7 +38,7 @@
     "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html"
   },
   {
-    "title": "GCP 元数据服务验证",
+    "title": "GCP 元数据服务打穿",
     "description": "通过 SSRF 访问 metadata.google.internal，确认服务账号 token 与项目信息。",
     "detail": "必须带 Metadata-Flavor: Google；路径 /computeMetadata/v1/instance/service-accounts/default/token、/project/project-id。验证：返回 token/项目 ID。误报：需要 header、网络阻断。",
     "commands": [
@@ -56,7 +56,7 @@
     "source": "https://cloud.google.com/compute/docs/metadata/overview"
   },
   {
-    "title": "阿里云/腾讯云元数据验证",
+    "title": "阿里云/腾讯云元数据打穿",
     "description": "确认云主机元数据端点是否可读，提取实例 ID/角色/临时凭据线索。",
     "detail": "阿里云：100.100.100.200/latest/meta-data/；腾讯云：metadata.tencentyun.com/latest/meta-data/。验证：返回实例/角色信息。误报：网络策略、需内网。",
     "commands": [

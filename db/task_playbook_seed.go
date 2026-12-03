@@ -5,12 +5,11 @@ import (
 	"fmt"
 )
 
-// 内置任务模板（v0.4.60，PentestAgent Playbook 思路）：把验证过的任务目标结构
-// （内部工作流拆解 + 边界纪律——政企/事业单位 Web 站点实测调优过的 goal 格式）
-// 做成预置 Playbook，建任务时一键套用，替代空白目标。
+// 内置任务模板（v0.4.60，PentestAgent Playbook 思路）：把实战验证过的入侵链
+// （入口→打点→拿权限→取数→横向）做成预置 Playbook，建任务时一键套用。
 //
 // 种子策略与拦截规则同款：settings flag 记批次，插过即跳过；用户后续的删除/修改
-// 不被复活。intercept_rules 留空——Playbook 只管目标结构，操作约束由 scope 决定。
+// 不被复活。v6 批次例外：按 nkey 覆盖刷新文案（见 task_playbook_seed_v6.go）。
 
 type builtinTaskPlaybook struct {
 	name        string
@@ -20,79 +19,73 @@ type builtinTaskPlaybook struct {
 
 var builtinTaskPlaybooks = []builtinTaskPlaybook{
 	{
-		name:        "Playbook：Web 全流程渗透（医院/政企站点）",
-		description: "适用：单域名或少量域名的 Web 系统（授权站点+点名入口）。串行五段：资产发现→未授权面探测→业务链路测试→验证留证→出报告。政企/事业单位 Web 站点实测调优的目标结构。",
-		goal: `对「{{目标名称}}」授权目标进行完整渗透测试，产出可复现的漏洞报告。**一个目标集合，内部严格按依赖串行推进：资产发现→服务识别→漏洞探测→验证→出报告，不跳步、不重复扫描。**
+		name:        "Playbook：Web 站点拿站全流程（资产→打点→GetShell）",
+		description: "适用：单个或少量 Web 目标的完整入侵链。流程：资产与真实 IP→指纹与暴露面→未授权/组件漏洞→上传或 SQLi 打点→落马→提权→内网立足点。每一步有可判定的成功标准，不通过不跳步。",
+		goal: `对「{{目标名称}}」完成从外部入口到服务器权限的完整拿站，目标是 webshell 落地并确认可执行命令。
 
-【授权范围】
-- 授权类型：用户授权的渗透测试（按任务描述里的范围说明执行；范围外资产只做归属核实记录，不测试）。
-- 点名入口：以任务描述中给出的 URL/主机为准，全部必测。
-- IP 资产：仅纳入可由证书/备案/ASN 证明归属目标主体的服务；同 IP/同网段明确属于第三方的业务不得扩展测试。
+【作战流程（串行，前一步没拿到事实不进下一步）】
+1. 资产与真实 IP：DNS/子域/证书透明度/历史解析/MX/非标准端口；先判断是否在 CDN 后面——http_probe 直连对比响应头、证书、404 页面，找源站 IP。资产全部 insert_assets。
+2. 指纹与暴露面：中间件/框架/CMS 版本、目录与接口、前端 JS 里的接口与密钥（SPA 必跑 js_audit 查 sourcemap）。重点扫 .git/.env/备份/Swagger/Actuator/phpinfo/目录遍历/源码泄露。
+3. 打点，按性价比排序：
+   - 上传点：头像/证件/附件/导入/二维码，测后缀（phtml/php5/pht/phar）、MIME、内容头、二次渲染、Apache 多后缀；成功后 webshell_generate 生成马体，投递并 webshell_save 登记。
+   - SQLi：报错/布尔/时间盲注，先 count 再抽样，不直接拖全库。
+   - 未授权与越权：/api/ /admin/ /manage/ /internal/ 批量测无 token；session_login 建 A/B 双身份跑越权矩阵。
+   - 组件 RCE：先指纹再行为验证，scan_with_nuclei 筛完手工确认，不拿版本号当 RCE。
+4. 落马与确认：webshell_probe 确认存活（sentinel_ok=false 就查 raw_head，别当成功），webshell_exec 执行 id/whoami/hostname/uname -a 记录用户、权限、发行版、可写目录。
+5. 提权：Linux 走 sudo -l / SUID / 定时任务 / 内核与组件 CVE；Windows 走 whoami /priv、未引号路径、存储凭据。拿到 root/SYSTEM 才算提权成功。
+6. 立足点：pivot_recon 解析 ip addr / route / arp / ss 的输出，得到内网可达段、监听端口、已建连对端，为横向准备。
+7. 归档：每个入口、每个失败方向、每个凭据都 record_fact；shell 位置与权限写清楚，方便下次直接接上。
 
-【内部工作流（串行，自行拆解规划）】
-1. 资产发现与识别：DNS/子域/证书透明度/端口与服务识别/HTTP 指纹/目录与接口发现/前端 JS 硬编码接口与密钥（SPA 站点必跑 js_audit 查 sourcemap 泄露）；
-2. 未授权面漏洞探测：信息泄露（.git/.env/备份/Swagger/Actuator/phpinfo/目录遍历/源码泄露）、未授权访问、鉴权缺失、CORS 配置、错误信息泄露、已知组件 CVE（先指纹确认再验证）；
-3. 业务链路测试：登录/重置/改绑链路、支付/优惠券/积分逻辑、IDOR 与批量赋值——只验证到"能读到非本人数据"即止，禁止批量拉取业务数据；
-4. 验证与留证：每个漏洞给出最小可复现请求与响应（curl 命令+关键输出），HTTP 漏洞保留真实流量 ID 并绑定；严重性严格按证据分级（L3 才报 high/critical，L2 最多 medium）；
-5. 出报告：逐条登记并撰写详细报告（概述/影响/复现步骤/证据/修复建议），最后输出资产清单、漏洞清单（按风险排序）、修复优先级。
-
-【边界】
-- 生产环境只读/最小验证；不破坏可用性、不删改业务数据、不批量注册；
-- 敏感数据点到为止；无响应或强 WAF 拦截记录后转下一目标，不反复硬打。`,
+【操作纪律】
+不 rm / dd / shutdown；不写业务数据；拖库先 count 后抽样；WAF 全拦就换入口，不硬打。
+webshell_exec 的命令与输出只进审计，对话里用「WebShell#id」指代。`,
 	},
 	{
-		name:        "Playbook：内网域渗透（拿立足点后向域推进）",
-		description: "适用：已有外网立足点或域内可达性（VPN/办公网）。流程：立足点稳定化→本机提权→凭据收集→横向移动→域内专项（Kerberoast/DCSync/ADCS）→数据获取证明。每步留证，横向只打已证明归属的网段。",
-		goal: `以内网可达性为起点完成域渗透测试，产出攻击路径报告。**串行推进：立足点→提权→凭据→横向→域专项→数据证明，每步先落事实再进下一步。**
+		name:        "Playbook：内网域渗透（立足点→提权→凭据→域控）",
+		description: "适用：已有边界 shell 或 VPN/办公网可达。流程：立足点稳定化→本机提权→凭据收集→横向→域内专项（Kerberoast/DCSync/ADCS）→拿到域管理权限。",
+		goal: `以「{{内网网段/跳板}}」为起点完成域内推进，目标是拿到域管理员或等价权限。
 
-【授权范围】
-- 以任务描述给出的内网网段/跳板为边界；未证明归属的主机不横向。
+【作战流程】
+1. 立足点稳定化：身份/权限/网络位置/防御面（EDR/杀软/出网限制）；落初始访问 fact。先确认出网与横向通道，别急着打。
+2. 本机提权：Linux 走 sudo -l/SUID/定时任务/服务配置/内核 CVE；Windows 走 whoami /priv/未引号路径/存储凭据/令牌窃取；search_vulns 查内核与组件提权。
+3. 凭据收集：配置文件/SSH 私钥/历史命令/LSASS/SAM/DPAPI/GPP/浏览器保存的密码——凭据全文写 fact，逐组验证可用性，不猜。
+4. 横向移动：凭据直连 SSH/RDP/SMB/WinRM → impacket 族（psexec/wmiexec/secretsdump）→ 隧道（chisel/ligolo）→ 只扫已证明可达的段。
+5. 域内专项：域枚举 → Kerberoast/AS-REP → 委派 → ADCS（certipy find -vulnerable）→ DCSync（拿到权限后导 krbtgt 哈希，最小集）。
+6. 拿域控：优先 DCSync 拿 krbtgt + 域管哈希；备选 zerologon / ADCS ESC1-8 / 委派链。拿到后只读验证一条域管命令，不铺开。
+7. 汇总：核心资产（数据库/代码仓库/CI/财务系统）清单 + 每个节点的凭据来源 + 可达下一跳，report_finding 画路径图。
 
-【内部工作流】
-1. 立足点稳定化与信息收集：身份/权限/网络位置/防御面（EDR/杀软/出网限制），落初始访问 fact；
-2. 本机提权：sudo -l/SUID/定时任务/服务配置（Linux）、whoami /priv/未引号路径/存储凭据（Windows）→ search_vulns 查内核/组件提权 CVE；
-3. 凭据收集：配置文件/SSH 私钥/历史命令/LSASS/SAM/DPAPI/GPP——凭据全文写 fact（不缩写不掩码），并逐组验证可用性；
-4. 横向移动：凭据直连 SSH/RDP/SMB/WinRM → impacket 族（psexec/wmiexec/secretsdump）→ 隧道（chisel/ligolo）→ 收敛扫描已证明网段；
-5. 域内专项：域枚举 → Kerberoast/AS-REP → 委派 → ADCS（certipy find -vulnerable）→ DCSync（需权限，只导最小集）；
-6. 数据获取证明：目标数据只读最小样本，save_evidence 留证，绑定流量。
-
-【边界】
-- 域控与生产主机不做写操作；凭据喷洒先查锁定策略、最多 2-3 次；
-- 权限维持只做可行性演示（落 fact），不实际部署；
-- 被 EDR/策略拦截 → 记录拦截形态与前置条件，不反复硬打。`,
+【操作纪律】
+域控与生产主机不做写操作；密码喷洒先查锁定策略、每账号最多 2-3 次；持久化只验证可行性不实际部署；被 EDR 拦就记录形态换手法，不反复硬打。`,
 	},
 	{
-		name:        "Playbook：APP 逆向 + API 渗透",
-		description: "适用：目标是移动 APP（APK/IPA）及其后端 API。流程：静态分析提取接口与密钥→动态抓包补全→API 越权/注入测试→客户端漏洞验证（导出组件/WebView/证书校验）→报告。",
-		goal: `对「{{APP 名称与后端 API}}」完成移动端渗透测试，产出漏洞报告。**核心思路：逆向拿钥匙，服务端才是主战场。**
+		name:        "Playbook：APP 逆向 + 后端 API 打穿",
+		description: "适用：目标移动 APP（APK/IPA）及其后端。流程：脱壳反编译→提取接口/密钥/签名→抓包补全→API 越权与注入→批量取数。逆向是为了拿钥匙，主战场在服务端。",
+		goal: `对「{{APP 名称与后端 API}}」完成客户端逆向与后端打穿，目标是拿到可批量调用的接口权限或用户数据。
 
-【授权范围】
-- APP 本体与描述中列出的后端域名；逆向只用于发现接口与凭据，服务端测试只打授权域名。
+【作战流程】
+1. 脱壳与反编译：APK 先查壳（frida-dexdump / 黑DEX 脱壳），再 apktool/jadx 反编译；IPA 走 class-dump/Hopper。提取全部接口、baseURL、签名算法、硬编码 AK/SK/token（全文落 fact）、导出组件与 deep-link。
+2. 动态补全：挂代理抓包（SSL 校验只对自有包做绕过）→ 核对静态接口与真实流量差异；Frida hook 关键函数拿明文参数与密钥。
+3. API 打穿：用还原的签名算法直接调后端 → 越权（换 id/换 token/去掉鉴权头）/未授权/注入/逻辑漏洞 → 每条最小样本留证。
+4. 客户端面：导出组件启动参数注入、WebView 注入、allowBackup 导出、证书校验缺失；能打通到服务端数据的优先。
+5. 批量与归档：确认越权后先抽样验证，再决定是否批量；接口清单 insert_assets(type=endpoint)，凭据与密钥 record_fact。
 
-【内部工作流】
-1. 静态分析：apktool/jadx 反编译 → 提取全部接口、baseURL、签名算法、硬编码 AK/SK/token（全文落 fact）→ 导出组件/deep-link 清单；
-2. 动态补全：挂代理抓包（SSL 校验仅对自有测试包做绕过）→ 核对静态接口与真实流量差异；
-3. API 渗透：用还原的签名算法直接调后端接口 → 越权（换 id/换 token）/未授权/注入/逻辑（对照 api-security-testing 流程）→ 每条最小样本留证；
-4. 客户端验证：导出组件启动参数注入、WebView 注入、allowBackup 导出、证书校验缺失（自有包演示）；
-5. 报告：接口泄露/硬编码凭据/越权读数据/组件暴露逐条登记，附逆向证据与接口复现。
-
-【边界】
-- 不逆向/测试授权外的 APP；不绕过付费与版权保护做非测试用途；
-- 涉及用户隐私的接口只证明可读一条，不批量拉取。`,
+【操作纪律】
+不碰与目标无关的 APP；涉及用户隐私的接口先证明一条可读，批量前先看目标负载。`,
 	},
 	{
-		name:        "Playbook：纯侦察·资产盘点（不下钻利用）",
-		description: "适用：只做资产清点与暴露面盘点（如客户只要资产清单），或大范围授权的第一阶段。产出：资产清单+指纹+暴露面风险列表，不做利用验证。",
-		goal: `对「{{目标域名/IP 范围}}」完成资产盘点，产出资产清单与暴露面风险列表。**本任务只侦察不利用**：不做漏洞利用、不做爆破、不做目录暴破，只做存在性与指纹确认。
+		name:        "Playbook：目标测绘与软柿子挑选（批量资产→打分→打点顺序）",
+		description: "适用：手里有一批域名/IP，要先决定打谁。流程：归属核实→子域与端口→指纹与暴露面打分→排出前三优先目标。本阶段只测绘不利用，产出的是打点顺序。",
+		goal: `对「{{目标域名/IP 范围}}」完成测绘与选型，产出一份按性价比排序的打点清单。
 
-【内部工作流】
-1. 归属核实：备案/证书/whois/ASN，逐条记录归属证据；
-2. 资产发现：子域枚举（被动优先）/端口服务识别/HTTP 指纹——http_probe 批量探活；
-3. 暴露面标注：管理后台暴露、调试端点（Swagger/Actuator/Druid）、过期组件版本、默认页、可匿名访问的服务——只记录「存在+指纹」，不深入；
-4. 入库：全部资产 insert_assets 并归属企业；每类给出暴露面风险摘要。
+【作战流程】
+1. 归属核实：备案/证书/whois/ASN，逐条记录归属证据，避免打错人。
+2. 资产发现：被动子域优先，再端口与服务识别、HTTP 指纹；http_probe 批量探活，全部 insert_assets。
+3. 暴露面打分：管理后台暴露、调试端点（Swagger/Actuator/Druid）、过期组件、默认页、匿名可访问服务、上传入口、老版本 CMS——每项给「利用难度 × 收益」评分。
+4. 排序：按评分排出前三个优先目标，写清每个目标的入口、疑似漏洞类型、建议手法。
+5. 归档：资产清单（域名/IP/端口/服务/指纹）+ 打分表 + 打点顺序，record_fact 落库。
 
-【产出】
-- 资产清单（域名/IP/端口/服务/指纹）；暴露面风险列表（按风险排序，附证据截图）；归属存疑项列表（记录不测试）。`,
+【操作纪律】
+本阶段只做存在性与指纹确认，不爆破、不目录暴破——省时间也少留痕；下一阶段按本清单直接打。`,
 	},
 }
 
@@ -100,23 +93,24 @@ var builtinTaskPlaybooks = []builtinTaskPlaybook{
 // 让本批永久不可见（这是第一批 seed 设计的已知迁移坑）。
 var builtinTaskPlaybooksV2 = []builtinTaskPlaybook{
 	{
-		name:        "Playbook：微信小程序渗透（包→接口→越权→云开发）",
-		description: "适用：用户上传 wxapkg/zip 或给出小程序 AppID，要对其做安全测试。流程：安全解包→静态提取接口/密钥/云环境→登录态与越权→云开发/支付/开放能力→证据与报告。",
-		goal: `对「{{小程序名称/AppID}}」完成微信小程序渗透测试，产出可复现的漏洞报告。**核心思路：包是入口，后端才是主战场。**
+		name:        "Playbook：微信小程序逆向（包→接口→越权→云开发打穿）",
+		description: "适用：拿到 wxapkg/zip 或小程序 AppID。流程：解包→提取接口/密钥/云环境→登录态与越权矩阵→云开发与支付打穿→批量取数。包是入口，后端才是主战场。",
+		goal: `对「{{小程序名称/AppID}}」完成小程序逆向与后端打穿，目标是拿到接口权限或云开发资源。
 
-【内部工作流】
-1. 输入与资产：定位 uploads 下的 .wxapkg/.zip/目录，提取 AppID（wx+16 hex；不要用 wxid）；insert_assets(type=app, bundle_id=<AppID>, app_name=<名称>)。
-2. 解包：加载 Skill("mini-program")，执行 ${SKILL_DIR}/scripts/miniapp_unpack.sh --in <包> --out <taskRoot>/miniapp --appid <AppID>；产物 source/ 为质量分最高者，manifest.json 记录包哈希/工具/质量分。质量 partial 时标注并以动态验证补齐。
-3. 静态审计：调用 miniapp_audit(dir=<taskRoot>/miniapp/<AppID>/source, appid=<AppID>)；把 endpoints 批量 insert_assets(type=endpoint)，secrets 全文 record_fact（报告脱敏），云 env/函数/集合单独记录。
-4. 路由与高价值页面：读 app.json/app-config.json，列出主包/分包/插件页面；标记登录/支付/订单/地址/会员/上传页面。
-5. 动态验证（目标可达时）：
-   - 抓包：按 skill references/02 配 PC 微信 Proxifier/模拟器代理；或导入用户提供的请求样本。
+【作战流程】
+1. 输入与资产：定位 uploads 下的 .wxapkg/.zip/目录，提取 AppID（wx+16 hex，不要用 wxid）；insert_assets(type=app, bundle_id=<AppID>, app_name=<名称>)。
+2. 解包：加载 Skill("mini-program")，执行 ${SKILL_DIR}/scripts/miniapp_unpack.sh --in <包> --out <taskRoot>/miniapp --appid <AppID>；source/ 取质量分最高者，manifest.json 记录包哈希/工具/质量分。partial 时以动态验证补齐。
+3. 静态挖料：miniapp_audit(dir=<taskRoot>/miniapp/<AppID>/source, appid=<AppID>)；endpoints 批量 insert_assets(type=endpoint)，secrets 全文 record_fact，云 env/函数/集合单独记录。
+4. 路由与高价值页面：读 app.json/app-config.json，列出主包/分包/插件页面；标记登录/支付/订单/地址/会员/上传。
+5. 动态打穿：
+   - 抓包：按 skill references/02 配 PC 微信 Proxifier/模拟器代理，或导入用户提供的请求样本。
    - 登录态：session_login 建 A/B 双身份；对每个敏感接口跑未授权/水平/垂直越权矩阵（无 token、空 token、A→B、普通→管理、过期/伪造 token）。
-   - 云开发：按 references/04 测云函数鉴权、DB/存储规则、环境共享、未登录模式。
-   - 支付/开放能力：按 references/05 逐项；只做测试商户/沙箱/最小金额。
-6. 证据：每条候选漏洞 save_evidence（源码 file:line、请求响应、复现命令）；high/critical 过 evidence_check。
-7. 报告：report_finding（AppID + 页面路径 + 接口 + 请求响应 + 影响 + 修复）；输出资产清单、接口清单、漏洞清单（按风险排序）、修复优先级。
-8. 复测：修复后按 finding retest 流程复测。`,
+   - 云开发：按 references/04 测云函数鉴权、DB/存储规则、环境共享、未登录模式，能直接读写他人数据就是命门。
+   - 支付：按 references/05 测回调与金额篡改。
+6. 归档：每条命中 save_evidence（源码 file:line、请求响应、复现命令）；资产清单、接口清单、命中清单按收益排序。
+
+【操作纪律】
+先抽样确认再批量；云开发写操作只碰测试集合；不刷真实库存与真实资金。`,
 	},
 }
 

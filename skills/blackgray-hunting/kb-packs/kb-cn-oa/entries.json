@@ -219,7 +219,7 @@
     "source": "https://www.hikvision.com/"
   },
   {
-    "title": "国产 OA 文件上传通用验证边界",
+    "title": "国产 OA 文件上传通用绕过",
     "description": "对国产 OA 的上传接口做无害标记验证，确认解析/路径/权限，不落地 webshell。",
     "detail": "步骤：1) 找上传接口与返回路径；2) 上传仅输出固定标记的文件（txt/html/jsp 视解析）；3) 访问确认是否解析；4) 记录扩展名/Content-Type/路径规则；5) 清理。验证：访问返回标记。误报：上传成功但不可访问、仅存储。",
     "commands": [

@@ -9,5 +9,6 @@
     "https://cloud.google.com/security",
     "https://kubernetes.io/docs/concepts/security/"
   ],
-  "entry_count": 12
+  "entry_count": 12,
+  "sha256": "d3624152b096eddd5f292689bb46f779b803a1b6ea83935c8971cf9930cc5826"
 }

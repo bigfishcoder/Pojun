@@ -9,5 +9,6 @@
     "https://slsa.dev/spec/v1.0/",
     "https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions"
   ],
-  "entry_count": 10
+  "entry_count": 10,
+  "sha256": "40da423ac88cf1e0616d26e491adb3c744be7ddb646b4133509ab51e09314493"
 }

@@ -63,7 +63,7 @@ export default function LoginPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!agreed) {
-      setError("请先阅读并同意《安全与合规声明》");
+      setError("请先阅读并同意《使用须知》");
       return;
     }
     setLoading(true);
@@ -158,7 +158,7 @@ export default function LoginPage() {
             </div>
             <div>
               <h1 className="font-semibold text-2xl tracking-tight">控制台登录</h1>
-              <p className="mt-1.5 text-muted-foreground text-sm">仅限授权运维人员访问</p>
+              <p className="mt-1.5 text-muted-foreground text-sm">运维入口</p>
             </div>
           </div>
 
@@ -200,7 +200,7 @@ export default function LoginPage() {
                   onClick={() => setTermsOpen(true)}
                   className="mx-0.5 font-medium text-primary underline-offset-4 hover:underline"
                 >
-                  《安全与合规声明》
+                  《使用须知》
                 </button>
               </Label>
             </div>
@@ -235,7 +235,7 @@ export default function LoginPage() {
             <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
               <AlertTriangle className="size-5" />
             </div>
-            <DialogTitle className="text-base">安全与合规声明</DialogTitle>
+            <DialogTitle className="text-base">使用须知</DialogTitle>
           </DialogHeader>
           <div
             ref={termsBodyRef}
@@ -243,19 +243,19 @@ export default function LoginPage() {
             className="max-h-[55vh] space-y-4 overflow-y-auto px-6 py-5 text-muted-foreground text-sm leading-relaxed"
           >
             <p>
-              本系统仅供授权人员在合法授权范围内开展安全评估工作。登录即表示您确认已理解并接受以下约束：
+              本系统是自主作战平台，登录即表示你清楚它能做什么，并对自己的操作负责：
             </p>
             <ul className="ml-5 list-disc space-y-2">
               <li>
-                仅可对**已获得明确书面授权**的目标开展测试；对任何未授权系统发起扫描、探测或利用均属违规乃至违法行为；
+                任务范围（task_scope）是唯一打击边界；范围外资产先做归属核实，别顺手打；
               </li>
               <li>
                 本系统具备在服务器上执行命令的能力——请妥善保管访问凭据，凭据泄露等同于服务器控制权泄露；
               </li>
               <li>
-                系统内置拦截与审批机制用于降低误操作风险，但不构成对使用合法性的担保；使用产生的全部法律责任由使用者自行承担；
+                系统内置拦截与审批机制用于降低误操作风险；全部命令进审计、凭据进保险库；
               </li>
-              <li>严禁利用本系统从事任何违反所在国家或地区法律法规的活动。</li>
+              <li>不在无关第三方（支付机构、云厂商、共用 CDN）身上做写操作，避免引来不属于目标的防守方。</li>
             </ul>
           </div>
           <DialogFooter className="mx-0 mb-0 flex-col items-stretch gap-2 rounded-b-xl px-6 sm:flex-row sm:items-center sm:justify-between">

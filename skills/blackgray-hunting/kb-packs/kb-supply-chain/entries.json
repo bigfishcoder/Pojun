@@ -1,6 +1,6 @@
 [
   {
-    "title": "依赖混淆验证（自有 registry 场景）",
+    "title": "依赖混淆投毒（自有 registry 场景）",
     "description": "在客户自有 npm/pip 私服场景，验证是否存在同名的公开包可被解析，导致构建拉取外部代码。",
     "detail": "适用：使用私有 registry 且未固定 scope 的企业。步骤：1) 从 package.json/requirements.txt 提取内部包名；2) 查询公共源是否存在同名包（npm view / pip index versions）；3) 若存在且版本满足范围，说明解析顺序可能导致拉取公共包；4) 用测试 scope 验证解析优先级（不上传恶意包）。验证：仅当客户的 registry 配置确实优先公共源、且依赖范围可被同名包满足时才成立。误报：私有包带 scope（@corp/）且 registry 按 scope 路由、锁文件固定完整 URL。",
     "commands": [
@@ -161,17 +161,18 @@
     "source": "https://slsa.dev/spec/v1.0/"
   },
   {
-    "title": "供应链证据链与报告边界",
+    "title": "供应链投毒链与战果边界",
     "description": "规定供应链类漏洞的最小证据与停止条件，避免把配置缺失写成「可投毒」。",
-    "detail": "最小证据：1) 组件与版本（含哈希）；2) 解析/构建配置原文（registry、lock、workflow 片段）；3) 可复现的验证结果（匿名上传返回、缓存命中、签名校验失败）；4) 影响链路：谁能写→哪条流水线读→产出什么制品。判定纪律：配置缺失≠可利用，必须证明写入者与消费者之间存在信任传递。停止条件：证明一次写入/读取/替换即停，不污染生产制品、不长期驻留。报告口径：写清权限前提与影响范围，修复建议给具体配置（scope、permissions、cosign policy、digest 固定）。\n边界：沙箱/隔离环境验证写入与命中，生产制品与生产 registry 一律不写；验证结果截图或日志随证据归档。",
+    "detail": "最小证据：1) 组件与版本（含哈希）；2) 解析/构建配置原文（registry、lock、workflow 片段）；3) 可复现的验证结果（匿名上传返回、缓存命中、签名校验失败）；4) 影响链路：谁能写→哪条流水线读→产出什么制品。\n判定纪律：配置缺失≠可利用，必须证明写入者与消费者之间存在信任传递。\n停止条件：证明一次写入/读取/替换即停，不长期驻留。\n战果口径：写清权限前提、影响范围、能投什么制品；复现脚本与命中日志随证据归档。\n边界：先在隔离环境验证写入与命中，确认链路通了再决定是否动生产制品；污染生产前先确认能撤。",
     "commands": [
       "sha256sum {{ARTIFACT}}",
       "git log -1 --format='%H %ad' --date=iso"
     ],
     "tags": [
       "supply-chain",
+      "ci",
       "evidence",
-      "report"
+      "exploit"
     ],
     "layer": "evidence",
     "confidence": "observed",

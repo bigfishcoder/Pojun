@@ -247,15 +247,19 @@ VALUES($1,$2,$3,$4,$5,$6,'',$7,true,$8,$9,$10,$11,$12,$13,$14,'manual',now()) RE
 // 也允许 body 为空；但至少一处要有占位符，且必须与编码匹配。
 func validateWebshellTemplate(rawURL, tpl, enc string) error {
 	hasCmd := strings.Contains(rawURL, "{cmd}") || strings.Contains(tpl, "{cmd}")
+	// {raw} 是不做 form 编码的原样注入，给 JSON body 和裸 body 用；
+	// 命令含 & / + / 空格 时不能用它，那是 {cmd} 的职责。
+	// URL 上同样允许：GET 型马的命令本来就只能放 URL。
+	hasRaw := strings.Contains(rawURL, "{raw}") || strings.Contains(tpl, "{raw}")
 	hasB64 := strings.Contains(rawURL, "{b64}") || strings.Contains(tpl, "{b64}")
-	if !hasCmd && !hasB64 {
-		return errors.New("url 或 body_template 必须包含 {cmd} 或 {b64} 占位符")
+	if !hasCmd && !hasB64 && !hasRaw {
+		return errors.New("url 或 body_template 必须包含 {cmd} / {b64} / {raw} 占位符之一")
 	}
 	if enc == "base64" && !hasB64 {
 		return errors.New("base64 编码的模板必须包含 {b64} 占位符")
 	}
-	if enc == "raw" && !hasCmd {
-		return errors.New("raw 编码的模板必须包含 {cmd} 占位符")
+	if enc == "raw" && !hasCmd && !hasRaw {
+		return errors.New("raw 编码的模板必须包含 {cmd} 或 {raw} 占位符")
 	}
 	return nil
 }
@@ -305,6 +309,24 @@ func (s *Server) execWebshell(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "该记录未标记为已授权")
 		return
 	}
+	// 加密马的请求体是加密帧，没有 {cmd} 可替换，必须走驱动通道。
+	if isEncKind(x.Kind) {
+		res, eerr := s.execEncWebshell(r.Context(), x, credID, req.Command, "admin", time.Now())
+		if eerr != nil {
+			writeErr(w, 502, eerr.Error())
+			return
+		}
+		if res.Stdout == "" && res.Note != "" {
+			writeErr(w, 502, res.Note)
+			return
+		}
+		writeJSON(w, 200, map[string]any{
+			"status": res.Status,
+			"body":   res.Stdout,
+			"note":   "加密通道；已执行并写审计。命令与输出不要贴进报告，报告里用「WebShell#id」指代。",
+		})
+		return
+	}
 	status, body, err := s.execWebshellCommand(r.Context(), x, credID, req.Command, "admin")
 	if err != nil {
 		writeErr(w, 502, err.Error())
@@ -350,24 +372,42 @@ func (s *Server) execWebshellCommand(ctx context.Context, x *webshellRow, credID
 	var body string
 	// 占位符同时支持 body 与 URL（GET shell / 查询参数型 shell）；模板为空时按
 	// 空 body 处理（占位符只写在 url 上的 GET 型）。
+	//
+	// body 必须按 form 值编码，否则真实命令会当场残废：
+	//   cat /etc/passwd | grep x & ls   —— & 把 body 切断成两个参数
+	//   base64 里的 +                     —— 被 form 解析成空格，解码直接失败
+	// 之前两处都漏了，表现为「简单命令能跑、复杂命令偶尔哑火」。
+	// 需要原样注入时用 {raw}（JSON body、裸 body 场景，由调用方保证转义）。
 	if x.Encoding == "base64" {
-		body = strings.ReplaceAll(tpl, "{b64}", b64)
+		body = strings.ReplaceAll(tpl, "{b64}", url.QueryEscape(b64))
 	} else {
-		body = strings.ReplaceAll(tpl, "{cmd}", command)
+		body = strings.ReplaceAll(tpl, "{cmd}", url.QueryEscape(command))
 	}
+	body = strings.ReplaceAll(body, "{raw}", command)
+
+	// Content-Type 跟着模板形态走：JSON 模板发 json，裸 body 发 text/plain，
+	// 其余按 form。写死 form 会让 JSON 型马收到一个解析不了的 body。
+	ctype := "application/x-www-form-urlencoded"
+	if t := strings.TrimSpace(tpl); strings.HasPrefix(t, "{") {
+		ctype = "application/json"
+	} else if t == "{raw}" || t == "{cmd}" || t == "{b64}" {
+		ctype = "text/plain"
+	}
+
 	targetURL := x.URL
 	if x.Encoding == "base64" {
 		targetURL = strings.ReplaceAll(targetURL, "{b64}", url.QueryEscape(b64))
 	} else {
 		targetURL = strings.ReplaceAll(targetURL, "{cmd}", url.QueryEscape(command))
 	}
+	targetURL = strings.ReplaceAll(targetURL, "{raw}", url.QueryEscape(command))
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	hr, err := http.NewRequestWithContext(cctx, x.Method, targetURL, strings.NewReader(body))
 	if err != nil {
 		return 0, "", err
 	}
-	hr.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	hr.Header.Set("Content-Type", ctype)
 	client := s.webshellHTTPClient(30 * time.Second)
 	resp, err := client.Do(hr)
 	if err != nil {

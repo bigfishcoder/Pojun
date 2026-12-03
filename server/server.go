@@ -276,6 +276,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			s.c2native = c2native.New(m.pg, s.c2SecretResolver)
 			agent.SetNativeC2Store(s)
 			agent.SetPayloadLabStore(s)
+			// WebShell 会话工具面：台账已就绪（vault + PG），把 agent 侧六个
+			// 工具接到同一张 webshells 表上；未注入时它们返回「未启用」。
+			agent.SetWebshellAgentStore(s)
 			// 恢复上次运行中的监听器（error 状态也重试），并启动心跳过期巡检。
 			s.goBackground(func() { s.c2native.ResumeRunning(s.ctx) })
 		}
@@ -369,6 +372,14 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			for _, err := range errs {
 				log.Printf("[kb] 内容包失败：%v", err)
 			}
+		}
+		// 黑帽口径迁移：把老库里 SRC/取证/合规口吻的内置条目刷成作战口径。
+		// 必须在 SeedKBPacks 之后，全新库按旧标题找不到条目会直接跳过。
+		if err := m.pg.MigrateKBBlackhatV1(s.skillDir); err != nil {
+			log.Printf("[kb] 黑帽口径迁移失败：%v", err)
+		}
+		if err := m.pg.MigrateKBBlackhatV2(s.skillDir); err != nil {
+			log.Printf("[kb] 黑帽正文同步失败：%v", err)
 		}
 		// 存量行（v2 之前导入/同步）search_text 为空时在检索里不可见；异步回填。
 		s.goBackground(func() {

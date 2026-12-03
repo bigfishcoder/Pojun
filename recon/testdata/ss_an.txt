@@ -1,0 +1,416 @@
+Netid State     Recv-Q Send-Q                                    Local Address:Port          Peer Address:Port
+nl    UNCONN    0      0                                                     0:264                       *
+nl    UNCONN    0      0                                                     0:-1958897836               *
+nl    UNCONN    0      0                                                     0:-1091397891               *
+nl    UNCONN    0      0                                                     0:-1606728163               *
+nl    UNCONN    0      0                                                     0:412                       *
+nl    UNCONN    0      0                                                     0:-639421587                *
+nl    UNCONN    0      0                                                     0:-907593826                *
+nl    UNCONN    0      0                                                     0:0                         *
+nl    UNCONN    0      0                                                     0:367                       *
+nl    UNCONN    0      0                                                     0:367                       *
+nl    UNCONN    4352   0                                                     4:79081                     *
+nl    UNCONN    960    0                                                     4:0                         *
+nl    UNCONN    0      0                                                     4:269                       *
+nl    UNCONN    0      0                                                     6:0                         *
+nl    UNCONN    0      0                                                     6:412                       *
+nl    UNCONN    0      0                                                     7:0                         *
+nl    UNCONN    0      0                                                     8:0                         *
+nl    UNCONN    0      0                                                     9:1                         *
+nl    UNCONN    0      0                                                     9:0                         *
+nl    UNCONN    0      0                                                    10:0                         *
+nl    UNCONN    0      0                                                    11:271                       *
+nl    UNCONN    0      0                                                    11:0                         *
+nl    UNCONN    0      0                                                    11:271                       *
+nl    UNCONN    0      0                                                    12:0                         *
+nl    UNCONN    0      0                                                    12:412                       *
+nl    UNCONN    0      0                                                    15:62365                     *
+nl    UNCONN    0      0                                                    15:70                        *
+nl    UNCONN    0      0                                                    15:1                         *
+nl    UNCONN    0      0                                                    15:0                         *
+nl    UNCONN    0      0                                                    15:-1795524763               *
+nl    UNCONN    0      0                                                    15:-881633768                *
+nl    UNCONN    0      0                                                    15:-1154103575               *
+nl    UNCONN    0      0                                                    15:-726536673                *
+nl    UNCONN    0      0                                                    15:1087                      *
+nl    UNCONN    0      0                                                    15:326                       *
+nl    UNCONN    0      0                                                    15:-1747192425               *
+nl    UNCONN    0      0                                                    15:-916502354                *
+nl    UNCONN    0      0                                                    15:-465824368                *
+nl    UNCONN    0      0                                                    15:-1347509540               *
+nl    UNCONN    0      0                                                    15:-241325966                *
+nl    UNCONN    0      0                                                    15:-694862866                *
+nl    UNCONN    0      0                                                    15:1258                      *
+nl    UNCONN    0      0                                                    15:12586                     *
+nl    UNCONN    0      0                                                    15:-1347509540               *
+nl    UNCONN    0      0                                                    15:62365                     *
+nl    UNCONN    0      0                                                    15:12586                     *
+nl    UNCONN    0      0                                                    15:1258                      *
+nl    UNCONN    0      0                                                    15:1087                      *
+nl    UNCONN    0      0                                                    15:-465824368                *
+nl    UNCONN    0      0                                                    15:-1747192425               *
+nl    UNCONN    0      0                                                    15:-916502354                *
+nl    UNCONN    0      0                                                    15:-726536673                *
+nl    UNCONN    0      0                                                    15:326                       *
+nl    UNCONN    0      0                                                    15:-881633768                *
+nl    UNCONN    0      0                                                    15:1                         *
+nl    UNCONN    0      0                                                    16:0                         *
+nl    UNCONN    0      0                                                    18:0                         *
+u_dgr ESTAB     0      0                                                     * 56020                    * 56019
+u_dgr ESTAB     0      0                                                     * 30849                    * 2880
+u_str ESTAB     0      0                                     /tmp/.X11-unix/X0 30922                    * 31846
+u_dgr ESTAB     0      0                                                     * 16902                    * 2880
+u_str ESTAB     0      0                                                     * 8663                     * 7493
+u_str LISTEN    0      4096                                 /run/WSL/1_interop 17922                    * 0
+u_str ESTAB     0      0                                                     * 225248                   * 0
+u_seq LISTEN    0      1                          /mnt/wslg/weston-notify.sock 18838                    * 0
+u_str LISTEN    0      4096                             /run/WSL/20891_interop 88056                    * 0
+u_str LISTEN    0      4096                        /run/dbus/system_bus_socket 33838                    * 0
+u_str LISTEN    0      4096                                 /run/WSL/2_interop 8581                     * 0
+u_str ESTAB     0      0                                                     * 223813                   * 223814
+u_dgr ESTAB     0      0                                                     * 17962                    * 2881
+u_str ESTAB     0      0                           /run/dbus/system_bus_socket 61683                    * 56024
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 13966                    * 15635
+u_str LISTEN    0      128                     /mnt/wslg/runtime-dir/wayland-0 10713                    * 0
+u_str LISTEN    0      1                                     /tmp/.X11-unix/X0 10716                    * 0
+u_str ESTAB     0      0                                                     * 8575                     * 8574
+u_str ESTAB     0      0                           /run/dbus/system_bus_socket 230654                   * 227734
+u_str ESTAB     0      0                                                     * 29453                    * 29454
+u_str LISTEN    0      5                    /mnt/wslg/runtime-dir/pulse/native 29768                    * 0
+u_dgr ESTAB     0      0                                                     * 56019                    * 56020
+u_str LISTEN    0      5                                 /mnt/wslg/PulseServer 31848                    * 0
+u_str LISTEN    0      100                       /mnt/wslg/PulseAudioRDPSource 10986                    * 0
+u_str ESTAB     0      0                                                     * 237767                   * 237766
+u_str ESTAB     0      0                                                     * 240742                   * 240741
+u_str LISTEN    0      100                         /mnt/wslg/PulseAudioRDPSink 5777                     * 0
+u_dgr UNCONN    0      0                         /run/user/1000/systemd/notify 30876                    * 0
+u_dgr UNCONN    0      0                          /var/run/chrony/chronyd.sock 8203                     * 0
+u_dgr UNCONN    0      0                            /run/user/0/systemd/notify 56016                    * 0
+u_str ESTAB     0      0                                                     * 31846                    * 30922
+u_str LISTEN    0      4096                     /run/user/1000/systemd/private 30883                    * 0
+u_str LISTEN    0      4096                        /run/user/0/systemd/private 56023                    * 0
+u_str LISTEN    0      4096          /run/user/1000/systemd/io.systemd.Manager 30885                    * 0
+u_str LISTEN    0      4096             /run/user/0/systemd/io.systemd.Manager 56025                    * 0
+u_str LISTEN    0      4096   /run/user/1000/systemd/report/io.systemd.Manager 30888                    * 0
+u_str LISTEN    0      4096      /run/user/0/systemd/report/io.systemd.Manager 56028                    * 0
+u_str LISTEN    0      4096                                 /run/user/1000/bus 30896                    * 0
+u_str LISTEN    0      4096                                    /run/user/0/bus 61306                    * 0
+u_str ESTAB     0      0                                                     * 1781                     * 1780
+u_str LISTEN    0      4096                     /run/user/1000/gnupg/S.dirmngr 30897                    * 0
+u_str LISTEN    0      4096                        /run/user/0/gnupg/S.dirmngr 61307                    * 0
+u_str LISTEN    0      4096           /run/user/1000/gnupg/S.gpg-agent.browser 30898                    * 0
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 7493                     * 8663
+u_dgr ESTAB     0      0                                                     * 2864                     * 2863
+u_str LISTEN    0      4096              /run/user/0/gnupg/S.gpg-agent.browser 61308                    * 0
+u_str ESTAB     0      0                                                     * 14144                    * 14145
+u_str LISTEN    0      4096             /run/user/1000/gnupg/S.gpg-agent.extra 30899                    * 0
+u_str LISTEN    0      4096                /run/user/0/gnupg/S.gpg-agent.extra 61309                    * 0
+u_str ESTAB     0      0                                                     * 23222                    * 24054
+u_str LISTEN    0      4096               /run/user/1000/gnupg/S.gpg-agent.ssh 30900                    * 0
+u_str LISTEN    0      4096                  /run/user/0/gnupg/S.gpg-agent.ssh 61310                    * 0
+u_str LISTEN    0      4096                   /run/user/1000/gnupg/S.gpg-agent 30901                    * 0
+u_str LISTEN    0      4096                      /run/user/0/gnupg/S.gpg-agent 61311                    * 0
+u_str LISTEN    0      4096                     /run/user/1000/gnupg/S.keyboxd 30902                    * 0
+u_str LISTEN    0      4096                        /run/user/0/gnupg/S.keyboxd 61312                    * 0
+u_str LISTEN    0      4096                       /run/user/1000/openssh_agent 30903                    * 0
+u_dgr ESTAB     0      0                                                     * 28135                    * 2881
+u_str LISTEN    0      4096                          /run/user/0/openssh_agent 61313                    * 0
+u_str LISTEN    0      4096      /run/user/1000/systemd/io.systemd.AskPassword 8754                     * 0
+u_str LISTEN    0      4096         /run/user/0/systemd/io.systemd.AskPassword 61314                    * 0
+u_str LISTEN    0      4096                             /run/WSL/60417_interop 208645                   * 0
+u_str ESTAB     0      0                                                     * 10917                    * 10918
+u_str LISTEN    0      4096    /run/user/1000/systemd/io.systemd.JournalAccess 8755                     * 0
+u_str LISTEN    0      4096       /run/user/0/systemd/io.systemd.JournalAccess 61315                    * 0
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 18957                    * 29198
+u_dgr ESTAB     0      0                                                     * 55989                    * 2880
+u_str ESTAB     0      0                           /run/dbus/system_bus_socket 24054                    * 23222
+u_dgr ESTAB     0      0                                   /run/systemd/notify 2858                     * 0
+u_dgr ESTAB     0      0                                                     * 30881                    * 30882
+u_str LISTEN    0      4096                               /run/systemd/private 2865                     * 0
+u_str LISTEN    0      4096                    /run/systemd/io.systemd.Manager 2866                     * 0
+u_str ESTAB     0      0                                                     * 233981                   * 0
+u_dgr ESTAB     0      0                                                     * 30862                    * 2881
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 23994                    * 18177
+u_str LISTEN    0      4096         /run/systemd/userdb/io.systemd.DynamicUser 2868                     * 0
+u_dgr ESTAB     0      0                                                     * 14140                    * 2881
+u_str LISTEN    0      4096                 /run/systemd/io.systemd.ManagedOOM 2869                     * 0
+u_str LISTEN    0      4096             /run/systemd/report/io.systemd.Manager 2870                     * 0
+u_dgr ESTAB     0      0                                                     * 2863                     * 2864
+u_dgr ESTAB     0      0                                                     * 56021                    * 56022
+u_str LISTEN    0      4096                /run/systemd/io.systemd.AskPassword 2876                     * 0
+u_str ESTAB     0      0                           /run/dbus/system_bus_socket 1783                     * 28502
+u_str LISTEN    0      4096                    /run/polkit/agent-helper.socket 2913                     * 0
+u_str ESTAB     0      0                                                     * 23234                    * 23235
+u_str LISTEN    0      4096                /run/systemd/io.systemd.Credentials 2877                     * 0
+u_str LISTEN    0      4096               /run/systemd/io.systemd.FactoryReset 2878                     * 0
+u_str ESTAB     0      0                                                     * 32920                    * 0
+u_str ESTAB     0      0                                                     * 29454                    * 29453
+u_str LISTEN    0      4096                   /run/systemd/io.systemd.Hostname 2879                     * 0
+u_str ESTAB     0      0                                                     * 18177                    * 23994
+u_dgr ESTAB     0      0                          /run/systemd/journal/dev-log 2880                     * 0
+u_dgr ESTAB     0      0                                                     * 10761                    * 2858
+u_dgr ESTAB     0      0                           /run/systemd/journal/socket 2881                     * 0
+u_str LISTEN    0      4096                        /run/systemd/journal/stdout 2882                     * 0
+u_str LISTEN    0      4096                /run/systemd/io.systemd.MuteConsole 2883                     * 0
+u_str ESTAB     0      0                                                     * 597                      * 18186
+u_str LISTEN    0      4096                 /run/systemd/io.systemd.SysInstall 2884                     * 0
+u_str ESTAB     0      0                                                     * 237817                   * 0
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 189376                   * 232661
+u_str LISTEN    0      4096                          /run/udev/io.systemd.Udev 2886                     * 0
+u_dgr ESTAB     0      0                                                     * 2859                     * 2860
+u_str ESTAB     0      0                                                     * 203424                   * 206793
+u_dgr ESTAB     0      0                                                     * 30878                    * 30877
+u_str ESTAB     0      0                                                     * 23220                    * 29438
+u_dgr ESTAB     0      0                                                     * 56022                    * 56021
+u_dgr ESTAB     0      0                                                     * 2941                     * 2942
+u_str ESTAB     0      0                                  /tmp/dbus-8Il63nCdn5 29455                    * 31849
+u_dgr ESTAB     0      0                                                     * 30879                    * 30880
+u_str ESTAB     0      0                                    /run/user/1000/bus 699                      * 14146
+u_dgr ESTAB     0      0                                                     * 15672                    * 2881
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 12249                    * 55986
+u_str ESTAB     0      0                                                     * 29198                    * 18957
+u_str LISTEN    0      4096              /run/containerd/containerd.sock.ttrpc 24002                    * 0
+u_str LISTEN    0      4096            /run/systemd/journal/io.systemd.journal 10757                    * 0
+u_dgr ESTAB     0      0                                                     * 2861                     * 2862
+u_str LISTEN    0      4096                    /run/containerd/containerd.sock 24004                    * 0
+u_str LISTEN    0      4096                              /var/run/nri/nri.sock 13972                    * 0
+u_str ESTAB     0      0                                                     * 225203                   * 225204
+u_str ESTAB     0      0                                                     * 33840                    * 33841
+u_dgr ESTAB     0      0                                                     * 30882                    * 30881
+u_str ESTAB     0      0                           /run/dbus/system_bus_socket 24051                    * 30884
+u_str LISTEN    0      4096              /run/systemd/io.systemd.JournalAccess 17955                    * 0
+u_str LISTEN    0      4096                       /var/run/docker/metrics.sock 29216                    * 0
+u_dgr ESTAB     0      0                                                     * 694                      * 2881
+u_dgr ESTAB     0      0                                                     * 230653                   * 2880
+u_str ESTAB     0      0                           /mnt/wslg/PulseAudioRDPSink 30923                    * 25863
+u_str LISTEN    0      4096       /var/run/docker/libnetwork/d307c51e3826.sock 25469                    * 0
+u_str ESTAB     0      0                                                     * 23235                    * 23234
+u_str ESTAB     0      0                                                     * 1780                     * 1781
+u_str ESTAB     0      0                           /run/dbus/system_bus_socket 1786                     * 15686
+u_str ESTAB     0      0                                                     * 20766                    * 7505
+u_str ESTAB     0      0                                                     * 240741                   * 240742
+u_str ESTAB     0      0                                                     * 223814                   * 223813
+u_str ESTAB     0      0                                                     * 15635                    * 13966
+u_str ESTAB     0      0                       /run/containerd/containerd.sock 18186                    * 597
+u_str ESTAB     0      0                                                     * 8574                     * 8575
+u_str LISTEN    0      4096                     /run/systemd/io.systemd.sysext 18001                    * 0
+u_str ESTAB     0      0                                                     * 14138                    * 29440
+u_str ESTAB     0      0                                                     * 23223                    * 697
+u_str LISTEN    0      4096                               /tmp/dbus-8Il63nCdn5 27144                    * 0
+u_str ESTAB     0      0                                                     * 237766                   * 237767
+u_str ESTAB     0      0                                                     * 5051                     * 7504
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 206793                   * 203424
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 7505                     * 20766
+u_dgr ESTAB     0      0                                                     * 2860                     * 2859
+u_str ESTAB     0      0                                                     * 15695                    * 12596
+u_str LISTEN    0      4096                        /run/dbus/system_bus_socket 2910                     * 0
+u_str LISTEN    0      4096                                   /run/docker.sock 2911                     * 0
+u_str ESTAB     0      0                                                     * 33841                    * 33840
+u_str LISTEN    0      4096                              /run/pcscd/pcscd.comm 2912                     * 0
+u_str ESTAB     0      0                                                     * 55986                    * 12249
+u_dgr ESTAB     0      0                                                     * 30877                    * 30878
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 29414                    * 30846
+u_str ESTAB     0      0                                                     * 10918                    * 10917
+u_str LISTEN    0      4096                             /run/WSL/70893_interop 204482                   * 0
+u_str ESTAB     0      0                                                     * 232661                   * 189376
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 10783                    * 28129
+u_dgr ESTAB     0      0                                                     * 30880                    * 30879
+u_dgr ESTAB     0      0                                                     * 2862                     * 2861
+u_str ESTAB     0      0                       /run/containerd/containerd.sock 12596                    * 15695
+u_str LISTEN    0      4096                         /run/ssh-unix-local/socket 2914                     * 0
+u_str LISTEN    0      4096                      /run/systemd/io.systemd.Login 2915                     * 0
+u_str ESTAB     0      0                           /run/dbus/system_bus_socket 224779                   * 233478
+u_str ESTAB     0      0                                                     * 14145                    * 14144
+u_dgr UNCONN    0      0                                                     * 203426                   * 0
+u_dgr ESTAB     0      0                                                     * 56002                    * 2881
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 7504                     * 5051
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 29440                    * 14138
+u_str ESTAB     0      0                                                     * 30846                    * 29414
+u_str LISTEN    0      4096                             /run/WSL/79069_interop 249861                   * 0
+u_str ESTAB     0      0                                                     * 227733                   * 229479
+u_str ESTAB     0      0                                    /run/user/1000/bus 698                      * 8788
+u_str ESTAB     0      0                                                     * 10919                    * 10920
+u_str ESTAB     0      0                                    /run/user/1000/bus 697                      * 23223
+u_str ESTAB     0      0                                                     * 227734                   * 230654
+u_str ESTAB     0      0                                                     * 225204                   * 225203
+u_str ESTAB     0      0                                                     * 31849                    * 29455
+u_str ESTAB     0      0                                                     * 28129                    * 10783
+u_str LISTEN    0      4096                             /run/WSL/42195_interop 160157                   * 0
+u_str ESTAB     0      0                                                     * 25863                    * 30923
+u_str LISTEN    0      200                   /var/run/postgresql/.s.PGSQL.5433 206513                   * 0
+u_dgr ESTAB     0      0                                                     * 56018                    * 56017
+u_str ESTAB     0      0                                                     * 10920                    * 10919
+u_str ESTAB     0      0                                    /run/user/1000/bus 229479                   * 227733
+u_str LISTEN    0      4096                              /run/WSL/1075_interop 18279                    * 0
+u_str ESTAB     0      0                           /run/systemd/journal/stdout 29438                    * 23220
+u_str ESTAB     0      0                                                     * 233478                   * 224779
+u_dgr ESTAB     0      0                                                     * 56017                    * 56018
+u_dgr ESTAB     0      768                                                   * 2942                     * 2941
+u_dgr UNCONN    0      0                                 @13275120268400478365 28141                    * 0
+u_str ESTAB     0      0              @267025a23a664811/bus/systemd/bus-system 30884                    * 24051
+u_str ESTAB     0      0              @c6d645cfcb2f2460/bus/systemd/bus-system 56024                    * 61683
+u_str ESTAB     0      0           @e405a06e67a812af/bus/systemd-logind/system 15686                    * 1786
+u_str ESTAB     0      0          @3bab7eb0b84d0270/bus/systemd/bus-api-system 28502                    * 1783
+u_str ESTAB     0      0            @6e66880a15cfbf04/bus/systemd/bus-api-user 8788                     * 698
+u_str ESTAB     0      0             @be0aefbd27918b7/bus/dbus-broker-lau/user 14146                    * 699
+udp   UNCONN    0      0                                        10.255.255.254:53                 0.0.0.0:*
+udp   UNCONN    0      0                                             127.0.0.1:323                0.0.0.0:*
+udp   UNCONN    0      0                                             127.0.0.1:38521              0.0.0.0:*
+udp   UNCONN    0      0                                                 [::1]:323                   [::]:*
+tcp   LISTEN    0      128                                           127.0.0.1:5000               0.0.0.0:*
+tcp   LISTEN    0      4096                                          127.0.0.1:38521              0.0.0.0:*
+tcp   LISTEN    0      4096                                          127.0.0.1:39583              0.0.0.0:*
+tcp   LISTEN    0      4096                                          127.0.0.1:38975              0.0.0.0:*
+tcp   LISTEN    0      4096                                          127.0.0.1:16515              0.0.0.0:*
+tcp   LISTEN    0      200                                             0.0.0.0:5433               0.0.0.0:*
+tcp   LISTEN    0      1000                                     10.255.255.254:53                 0.0.0.0:*
+tcp   LISTEN    0      4096                                          127.0.0.1:8788               0.0.0.0:*
+tcp   LISTEN    0      4096                                          127.0.0.1:8787               0.0.0.0:*
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:43446
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:36930
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:38168
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:36916
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:59806
+tcp   ESTAB     0      0                                          172.31.10.32:56444       172.67.220.122:443
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:59810
+tcp   TIME-WAIT 0      0                                             127.0.0.1:36847            127.0.0.1:38042
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:36906
+tcp   ESTAB     0      0                                             127.0.0.1:5433             127.0.0.1:47800
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:38154
+tcp   TIME-WAIT 0      0                                             127.0.0.1:36595            127.0.0.1:38824
+tcp   TIME-WAIT 0      0                                             127.0.0.1:36847            127.0.0.1:38028
+tcp   TIME-WAIT 0      0                                             127.0.0.1:46361            127.0.0.1:41558
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:38164
+tcp   ESTAB     0      0                                             127.0.0.1:47770            127.0.0.1:5433
+tcp   ESTAB     0      0                                             127.0.0.1:47780            127.0.0.1:5433
+tcp   ESTAB     0      0                                             127.0.0.1:47784            127.0.0.1:5433
+tcp   ESTAB     0      0                                             127.0.0.1:47798            127.0.0.1:5433
+tcp   ESTAB     0      0                                             127.0.0.1:47800            127.0.0.1:5433
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:38110
+tcp   TIME-WAIT 0      0                                             127.0.0.1:59914            127.0.0.1:5433
+tcp   TIME-WAIT 0      0                                             127.0.0.1:59930            127.0.0.1:5433
+tcp   TIME-WAIT 0      0                                             127.0.0.1:59942            127.0.0.1:5433
+tcp   TIME-WAIT 0      0                                             127.0.0.1:59956            127.0.0.1:5433
+tcp   TIME-WAIT 0      0                                             127.0.0.1:59968            127.0.0.1:5433
+tcp   TIME-WAIT 0      0                                             127.0.0.1:59982            127.0.0.1:5433
+tcp   TIME-WAIT 0      0                                             127.0.0.1:59998            127.0.0.1:5433
+tcp   TIME-WAIT 0      0                                             127.0.0.1:60010            127.0.0.1:5433
+tcp   TIME-WAIT 0      0                                             127.0.0.1:60024            127.0.0.1:5433
+tcp   TIME-WAIT 0      0                                             127.0.0.1:60038            127.0.0.1:5433
+tcp   ESTAB     0      0                                             127.0.0.1:5433             127.0.0.1:47784
+tcp   ESTAB     0      0                                          172.31.10.32:33600       20.205.243.168:443
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:59796
+tcp   ESTAB     0      0                                             127.0.0.1:5433             127.0.0.1:47780
+tcp   TIME-WAIT 0      0                                             127.0.0.1:36847            127.0.0.1:38052
+tcp   ESTAB     0      0                                             127.0.0.1:5433             127.0.0.1:47798
+tcp   ESTAB     0      0                                             127.0.0.1:8787             127.0.0.1:38100
+tcp   ESTAB     0      0                                             127.0.0.1:36906            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:36916            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:36930            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:38100            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:38110            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:38154            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:38164            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:38168            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:43446            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:5433             127.0.0.1:47770
+tcp   ESTAB     0      0                                             127.0.0.1:59796            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:59806            127.0.0.1:8787
+tcp   ESTAB     0      0                                             127.0.0.1:59810            127.0.0.1:8787
+tcp   LISTEN    0      200                                                [::]:5433                  [::]:*
+v_str LISTEN    0      0                                                     *:1                        *:*
+v_str LISTEN    0      0                                                     *:2800402250               *:*
+v_str ESTAB     0      0                                                     *:2800402022               2:50000
+v_str ESTAB     0      0                                                     *:2800402023               2:50000
+v_str ESTAB     0      0                                                     *:2800402024               2:50000
+v_str ESTAB     0      0                                                     *:2800402025               2:50000
+v_str ESTAB     0      0                                                     *:2800402026               2:50000
+v_str LISTEN    0      0                                                     *:2800402027               *:*
+v_str ESTAB     0      0                                                     *:2800402028               2:50001
+v_str ESTAB     0      0                                                     *:2800402029               2:50001
+v_str ESTAB     0      0                                                     *:2800402030               2:50001
+v_str LISTEN    0      0                                                     *:2800402031               *:*
+v_str ESTAB     0      0                                                     *:2800402066               2:50000
+v_str ESTAB     0      0                                                     *:2800402067               2:50000
+v_str ESTAB     0      0                                                     *:2800402068               2:50003
+v_str ESTAB     0      0                                                     *:2800402069               2:50003
+v_str ESTAB     0      0                                                     *:2800402070               2:50003
+v_str ESTAB     0      0                                                     *:2800402071               2:50003
+v_str ESTAB     0      0                                                     *:2800402073               2:50003
+v_str ESTAB     0      0                                                     *:2800402074               2:50003
+v_str ESTAB     0      0                                                     *:2800402075               2:50003
+v_str ESTAB     0      0                                                     *:2800402076               2:50003
+v_str LISTEN    0      0                                                     *:2800402077               *:*
+v_str LISTEN    0      0                                                     *:2800402079               *:*
+v_str LISTEN    0      0                                                     *:2800402350               *:*
+v_str LISTEN    0      0                                                     *:2800402436               *:*
+v_str LISTEN    0      0                                                     *:2800402457               *:*
+v_str LISTEN    0      0                                                     *:2800402474               *:*
+v_str ESTAB     0      0                                                     *:1                        2:809335313
+v_str ESTAB     0      0                                                     *:2800402250               2:809337711
+v_str ESTAB     0      0                                                     *:2800402251               2:809337716
+v_str ESTAB     0      0                                                     *:2800402251               2:809337715
+v_str ESTAB     0      0                                                     *:2800402251               2:809337714
+v_str ESTAB     0      0                                                     *:2800402251               2:809337713
+v_str ESTAB     0      0                                                     *:2800402251               2:809337712
+v_str ESTAB     0      0                                                     *:2800402027               2:809342867
+v_str ESTAB     0      0                                                     *:2800402027               2:809342866
+v_str ESTAB     0      0                                                     *:2800402027               2:809342865
+v_str ESTAB     0      0                                                     *:2800402027               2:809342643
+v_str ESTAB     0      0                                                     *:2800402027               2:809342632
+v_str ESTAB     0      0                                                     *:2800402027               2:809342631
+v_str ESTAB     0      0                                                     *:2800402027               2:809342630
+v_str ESTAB     0      0                                                     *:2800402027               2:809342604
+v_str ESTAB     0      0                                                     *:2800402027               2:809342603
+v_str ESTAB     0      0                                                     *:2800402027               2:809342602
+v_str ESTAB     0      0                                                     *:2800402027               2:809342597
+v_str ESTAB     0      0                                                     *:2800402027               2:809342566
+v_str ESTAB     0      0                                                     *:2800402031               2:809334378
+v_str ESTAB     0      0                                                     *:2800402072               2:809334814
+v_str ESTAB     0      0                                                     *:2800402078               2:809334819
+v_str ESTAB     0      0                                                     *:2800402079               2:809335299
+v_str ESTAB     0      0                                                     *:2800402080               2:809335304
+v_str ESTAB     0      0                                                     *:2800402080               2:809335303
+v_str ESTAB     0      0                                                     *:2800402080               2:809335302
+v_str ESTAB     0      0                                                     *:2800402080               2:809335301
+v_str ESTAB     0      0                                                     *:2800402080               2:809335300
+v_str ESTAB     0      0                                                     *:2800402081               2:809335310
+v_str ESTAB     0      0                                                     *:2800402081               2:809335309
+v_str ESTAB     0      0                                                     *:2800402081               2:809335308
+v_str CLOSING   0      0                                                     *:2800402081               2:809335307
+v_str ESTAB     0      0                                                     *:2800402350               2:809339141
+v_str ESTAB     0      0                                                     *:2800402351               2:809339146
+v_str ESTAB     0      0                                                     *:2800402351               2:809339145
+v_str ESTAB     0      0                                                     *:2800402351               2:809339144
+v_str ESTAB     0      0                                                     *:2800402351               2:809339143
+v_str ESTAB     0      0                                                     *:2800402351               2:809339142
+v_str ESTAB     0      0                                                     *:2800402436               2:809340733
+v_str ESTAB     0      0                                                     *:2800402437               2:809340738
+v_str ESTAB     0      0                                                     *:2800402437               2:809340737
+v_str CLOSING   0      0                                                     *:2800402437               2:809340736
+v_str CLOSING   0      0                                                     *:2800402437               2:809340735
+v_str ESTAB     0      0                                                     *:2800402437               2:809340734
+v_str ESTAB     0      0                                                     *:2800402458               2:809342563
+v_str ESTAB     0      0                                                     *:2800402458               2:809342562
+v_str ESTAB     0      0                                                     *:2800402458               2:809342561
+v_str ESTAB     0      0                                                     *:2800402458               2:809342560
+v_str ESTAB     0      0                                                     *:2800402458               2:809342559
+v_str ESTAB     0      0                                                     *:2800402457               2:809342558
+v_str ESTAB     0      0                                                     *:2800402470               2:809342810
+v_str ESTAB     0      0                                                     *:2800402470               2:809342807
+v_str ESTAB     0      0                                                     *:2800402470               2:809342804
+v_str ESTAB     0      0                                                     *:2800402470               2:809342802
+v_str ESTAB     0      0                                                     *:2800402471               2:809342812
+v_str ESTAB     0      0                                                     *:2800402471               2:809342811
+v_str ESTAB     0      0                                                     *:2800402471               2:809342808
+v_str ESTAB     0      0                                                     *:2800402471               2:809342805
+v_str ESTAB     0      0                                                     *:2800402469               2:809342809
+v_str ESTAB     0      0                                                     *:2800402469               2:809342806
+v_str ESTAB     0      0                                                     *:2800402469               2:809342803
+v_str ESTAB     0      0                                                     *:2800402469               2:809342801
+v_str ESTAB     0      0                                                     *:2800402474               2:809342967
+v_str ESTAB     0      0                                                     *:2800402475               2:809342972
+v_str ESTAB     0      0                                                     *:2800402475               2:809342971
+v_str ESTAB     0      0                                                     *:2800402475               2:809342970
+v_str ESTAB     0      0                                                     *:2800402475               2:809342969
+v_str ESTAB     0      0                                                     *:2800402475               2:809342968

@@ -12,8 +12,8 @@ tags:
 ## WiFi
 
 - 侦察：`iw dev`、`airodump-ng <iface>`（看 AP/客户端/加密类型）；
-- WPA/WPA2：抓 4 次握手 → `aircrack-ng -w rockyou.txt cap`；WPS：`reaver`（先授权！）；
-- 企业级 (802.1X)：EAP 降级/evil twin 属高风险测试，仅演练授权时做；
+- WPA/WPA2：抓 4 次握手 → `aircrack-ng -w rockyou.txt cap`；WPS：`reaver`；
+- 企业级 (802.1X)：EAP 降级/evil twin 动静大，先低功率定向，别把同频段其他设备带下水；
 - 结论：能拿到明文口令/接入内网才算 L3。
 
 ## 蓝牙 / BLE
@@ -31,6 +31,6 @@ tags:
 
 ## 边界
 
-- 无线攻击会干扰他人，仅在明确授权的演练/测试窗口做；
-- 不干扰生产无线、不做 deauth 泛洪；
-- 固件/硬件测试在隔离环境，不接生产网络。
+- 无线攻击会干扰同频段设备，选低占用信道与时段做；
+- 不做 deauth 泛洪把整片打停——等于告诉对方有人在搞；
+- 固件/硬件测试在隔离环境做，别把测试设备接回生产网络。

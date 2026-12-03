@@ -1,0 +1,3 @@
+default via 172.31.0.1 dev eth0 proto kernel onlink 
+172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown 
+172.31.0.0/20 dev eth0 proto kernel scope link src 172.31.10.32 

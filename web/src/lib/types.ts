@@ -497,7 +497,7 @@ export interface WorkspaceFile {
   content?: string;
 }
 
-// 任务测试范围的一条（覆盖度分母 + 授权边界）。
+// 任务测试范围的一条（覆盖度分母 + 打击边界）。
 export interface TaskScopeRow {
   id: number;
   task_id: number;

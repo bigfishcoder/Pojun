@@ -56,19 +56,18 @@
     "source": "https://owasp.org/www-community/vulnerabilities/Log4Shell"
   },
   {
-    "title": "Spring Boot Actuator：env/heapdump 取证",
-    "description": "确认 Actuator 暴露面，优先 env/heapdump 提取配置线索，作为高价值证据。",
-    "detail": "路径：/actuator、/actuator/env、/actuator/configprops、/actuator/heapdump、/actuator/mappings、/actuator/beans。验证：200 且返回 JSON/二进制；heapdump 文件头为 JAVA PROFILE。误报：统一登录跳转、反代默认页。",
+    "title": "Actuator：env/heapdump 扒配置与凭据",
+    "description": "确认 Actuator 暴露面，优先 env/heapdump 提取配置与凭据，直接拿去撞库或横向。",
+    "detail": "路径：/actuator、/actuator/env、/actuator/configprops、/actuator/heapdump、/actuator/mappings、/actuator/beans。\n验证：200 且返回 JSON/二进制；heapdump 文件头为 JAVA PROFILE。\n拿收益：env 里的 jdbc/redis/ak/sk 直接可用；heapdump 用 MAT 或 strings 翻明文密码、会话与内部地址；凭据进 vault 并标记来源，拿去撞同网段其他系统。\n误报：统一登录跳转、反代默认页。",
     "commands": [
       "for p in actuator actuator/env actuator/configprops actuator/heapdump actuator/mappings; do code=$(curl -sS -o /tmp/a_$RANDOM -w '%{http_code}' \"https://{{TARGET}}/$p\"); echo \"$code $p\"; done",
       "curl -sS -o heapdump.bin -w '%{http_code} %{size_download}\\n' 'https://{{TARGET}}/actuator/heapdump'; file heapdump.bin"
     ],
     "tags": [
       "java",
-      "spring",
       "actuator",
-      "heapdump",
-      "evidence"
+      "credential",
+      "heapdump"
     ],
     "layer": "evidence",
     "confidence": "observed",
@@ -262,7 +261,7 @@
     "source": "https://owasp.org/www-community/attacks/Server_Side_Request_Forgery"
   },
   {
-    "title": "Java 上传到 JSP 解析的验证边界",
+    "title": "Java 上传到 JSP 解析绕过",
     "description": "在授权测试环境验证上传目录是否解析 JSP/JSPX，使用无害标记文件，不落地 webshell。",
     "detail": "步骤：1) 确认上传目录与访问路径；2) 上传仅输出固定标记的 JSP（如 TEST_OK）；3) 访问确认解析；4) 立即删除（如接口支持）。验证：页面输出 TEST_OK。误报：上传成功但静态返回、目录不可访问。",
     "commands": [

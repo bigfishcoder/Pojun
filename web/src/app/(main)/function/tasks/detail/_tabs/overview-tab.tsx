@@ -844,13 +844,13 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           )}
         </CardContent>
       </Card>
-      {/* 测试范围：覆盖度分母 + 授权边界，可手动增删。 */}
+      {/* 打击范围：覆盖度分母 + 边界，可手动增删。 */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <ShieldCheckIcon className="size-4 text-emerald-500" /> 测试范围
+            <ShieldCheckIcon className="size-4 text-emerald-500" /> 打击范围
             <span className="font-normal text-muted-foreground text-xs">
-              （覆盖度分母 + 授权边界，共 {scope.length} 条）
+              （覆盖度分母 + 打击边界，共 {scope.length} 条）
             </span>
           </CardTitle>
         </CardHeader>
@@ -926,7 +926,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               ))}
             </div>
           ) : (
-            <p className="text-muted-foreground text-sm">暂无测试范围，添加后可作为资产覆盖度的分母。</p>
+            <p className="text-muted-foreground text-sm">暂无打击范围，添加后可作为资产覆盖度的分母。</p>
           )}
         </CardContent>
       </Card>
@@ -1643,7 +1643,7 @@ function TaskProgramProfileCard({ taskId }: { taskId: string }) {
               </div>
             </div>
             <p className="text-muted-foreground text-xs">
-              Scope 不是授权范围的替代品：实际可测范围仍以 task_scope/约束为准；excluded 命中即不得测试。
+              Scope 不是打击范围的替代品：实际可动范围仍以 task_scope/约束为准；excluded 命中即不得碰。
               RPS/dry-run/host allow-deny/时间窗/并发只对原生 http_request/session_login 硬生效；
               Bash/MCP 没有统一请求入口，按提示词自律，不应把它当成完整硬边界。
             </p>

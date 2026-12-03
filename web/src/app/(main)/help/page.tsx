@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { BookOpenIcon, CircleHelpIcon, RadarIcon, ShieldCheckIcon, TerminalIcon } from "lucide-react";
+import { BookOpenIcon, CircleHelpIcon, CrosshairIcon, RadarIcon, TerminalIcon } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +18,7 @@ const FLOW = [
   },
   {
     title: "2. 建任务",
-    body: "任务 → 新建任务：写清目标、范围、验收标准；目标公司/资产范围确定授权边界。",
+    body: "任务 → 新建任务：写清目标、资产范围、要拿到的结果；目标公司/资产范围就是打击边界。",
     href: "/function/tasks",
     action: "去建任务",
   },
@@ -29,8 +29,8 @@ const FLOW = [
     action: "打开任务",
   },
   {
-    title: "4. 复核与报告",
-    body: "发现：用 triage/复核确认证据；流量页可回看每条请求响应，工具执行页汇总全部命令。",
+    title: "4. 复核与归档",
+    body: "发现：用 triage/复核确认证据；流量页可回看每条请求响应，工具执行页汇总全部命令；战果按入口/权限/数据归档。",
     href: "/function/findings",
     action: "看发现",
   },
@@ -54,7 +54,7 @@ export default function HelpPage() {
             <CircleHelpIcon className="size-5" /> 快速开始与帮助
           </CardTitle>
           <p className="text-muted-foreground text-sm">
-            破军 = AI 自主渗透测试平台：planner/worker 多 Agent 推进，证据与流量全程留痕。仅限书面授权的测试范围。
+            破军 = AI 自主作战平台：planner/worker 多 Agent 推进，入口、权限与数据全程留痕。
           </p>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2">
@@ -73,11 +73,11 @@ export default function HelpPage() {
       </Card>
 
       <Alert>
-        <ShieldCheckIcon />
-        <AlertTitle>安全与授权边界</AlertTitle>
+        <CrosshairIcon />
+        <AlertTitle>打击边界与痕迹控制</AlertTitle>
         <AlertDescription>
-          只对书面授权范围内的资产测试；任务范围（task_scope）是唯一授权边界。凭据进保险库、取值写审计；全部命令留痕。
-          严格出口开启后，目标流量不会从真实 IP 直连漏出。不要把平台生成物投递到未授权目标。
+          任务范围（task_scope）是唯一打击边界；同源证据不足三类先确认归属再动手。凭据进保险库、取数写审计、
+          全部命令留痕。严格出口开启后，目标流量不从真实 IP 直连漏出。马体与 payload 只投本任务目标。
         </AlertDescription>
       </Alert>
 

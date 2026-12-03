@@ -34,7 +34,7 @@ tags:
 ## 3. 端口与服务
 
 - 全端口快扫：`nmap -p- --min-rate 2000 -T4 <ip>`；服务识别 `nmap -sV -sC -p<ports> <ip>`；
-- masscan 大网段收敛：先确认授权网段，`masscan -p80,443,8080,8443 <cidr> --rate 1000`；
+- masscan 大网段收敛：先确认归属网段，`masscan -p80,443,8080,8443 <cidr> --rate 1000`；
 - 非标端口重点：`8080/8443/8888/7001(WebLogic)/9200(ES)/6379(Redis)/27017(Mongo)/2375(Docker)/9090`；
 - 服务直连证据：Redis 未授权 `redis-cli -h ip info`、ES `curl ip:9200/_cat/indices`。
 

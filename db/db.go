@@ -315,6 +315,13 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedBuiltinTaskPlaybooksV4(); err != nil {
 		return fmt.Errorf("seed task playbooks v4: %w", err)
 	}
+	if err := d.seedBuiltinTaskPlaybooksV5(); err != nil {
+		return fmt.Errorf("seed task playbooks v5: %w", err)
+	}
+	// v6 是覆盖批次：把老库里 insert-only 留下的旧文案刷成当前黑帽口径。
+	if err := d.seedBuiltinTaskPlaybooksV6(); err != nil {
+		return fmt.Errorf("seed task playbooks v6: %w", err)
+	}
 	if err := d.seedDefaultInterceptRules(); err != nil {
 		return fmt.Errorf("seed intercept rules: %w", err)
 	}

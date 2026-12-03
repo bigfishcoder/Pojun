@@ -30,6 +30,12 @@ config.json
 *.sqlite
 *.db
 
+# 本地启动脚本：里面有 API key 与数据库口令，只在本机存在，不进仓库
+run-native.sh
+tmpgen/
+# 运行产物（宿主体检、战果落地等本地输出）
+/out/
+
 # 数据目录
 /data/
 /pgdata/

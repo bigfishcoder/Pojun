@@ -168,6 +168,30 @@ func probeCommandToken() string {
 // probeOne runs a unique echo through the shell and records the outcome. HTTP 2xx
 // + echoed token = alive; anything else is dead with the reason kept for the UI.
 func (s *Server) probeOne(ctx context.Context, x *webshellRow, credID int64) (map[string]any, error) {
+	// 加密马的请求体是加密帧，没有 {cmd} 模板可替换，只能用驱动自己的 probe op。
+	if isEncKind(x.Kind) {
+		alive := false
+		status := 0
+		detail := ""
+		c, cerr := s.newEncClient(ctx, x, credID)
+		if cerr != nil {
+			detail = cerr.Error()
+		} else if _, perr := c.Probe(ctx); perr != nil {
+			detail = "加密通道探针失败: " + perr.Error()
+			status = 502
+		} else {
+			alive = true
+			status = 200
+		}
+		if _, uerr := s.m.pg.Exec(`UPDATE webshells SET last_checked_at=now(), last_error=$2, last_status=$3 WHERE id=$1`,
+			x.ID, detail, status); uerr != nil {
+			return nil, uerr
+		}
+		return map[string]any{
+			"id": x.ID, "alive": alive, "status": status, "error": detail,
+			"checked_at": time.Now().Format(time.RFC3339),
+		}, nil
+	}
 	token := probeCommandToken()
 	cmd := "echo " + token
 	status, body, err := s.execWebshellCommand(ctx, x, credID, cmd, "probe")

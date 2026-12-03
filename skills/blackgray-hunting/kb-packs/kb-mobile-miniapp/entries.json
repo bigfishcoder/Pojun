@@ -56,7 +56,7 @@
     "source": "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/05-Authorization_Testing/"
   },
   {
-    "title": "小程序文件上传与下载接口验证",
+    "title": "小程序文件上传与下载接口打穿",
     "description": "验证 uploadFile/downloadFile 的扩展名、内容类型、路径与鉴权，判定任意文件上传/任意文件下载。",
     "detail": "适用：小程序存在上传（头像、附件、证件）或下载（合同、导出）接口。步骤：1) 抓取上传请求，记录字段名与存储返回 URL；2) 尝试改扩展名/Content-Type（.html/.svg）观察是否原样回显或可解析；3) 下载接口替换 fileId/path，测试 ../ 与绝对路径；4) 检查返回 URL 是否带可预测路径或永久公开。验证：上传后用返回 URL 直接访问，内容与类型一致；下载越权需另一个账号的资源 ID。误报：对象存储做了类型白名单或强制 Content-Disposition。",
     "commands": [
@@ -130,7 +130,7 @@
     "source": "https://owasp.org/www-project-mobile-security-testing-guide/"
   },
   {
-    "title": "WebView 与 JS Bridge 攻击面验证",
+    "title": "WebView 与 JS Bridge 攻击面",
     "description": "验证 addJavascriptInterface / WKScriptMessageHandler 暴露的方法是否可被页面内容调用，以及是否加载不可信 URL。",
     "detail": "适用：APP 内嵌 WebView 且加载可配置 URL（活动页、H5、客服）。步骤：1) jadx 搜索 addJavascriptInterface、@JavascriptInterface、WKScriptMessageHandler、loadUrl、shouldOverrideUrlLoading；2) 找到可被外部页面触发的入口（深链、二维码、分享链接）；3) 在测试页构造 JS 调用暴露方法，观察是否执行敏感操作（读文件、拿 token、打开内部页面）；4) 检查是否允许 file:// 或 http:// 混合加载。验证：仅当外部可控页面能触发敏感方法才算；需要 APP 已登录且桥接未校验来源。误报：方法仅返回静态信息、桥接校验域名白名单。",
     "commands": [
@@ -163,17 +163,18 @@
     "source": "https://owasp.org/www-project-mobile-security-testing-guide/"
   },
   {
-    "title": "移动端测试证据与边界口径",
-    "description": "规定移动/小程序测试的最小证据集与停止条件，避免只有截图无法复现。",
-    "detail": "最小证据集：1) 包信息（文件名、版本号、SHA-256）；2) 设备与系统版本、是否 root/越狱、代理与证书方式；3) 复现步骤与原始请求/响应（含时间、账号角色）；4) 关键界面截图（含状态栏时间）；5) 若绕过 Pinning/加固，记录脚本名与哈希。停止条件：证明可读/可写/可越权即停，不遍历真实用户、不批量拉数据、不落地 webshell。报告口径：漏洞标题写影响（如「任意用户订单可越权查看」），不写利用脚本全文；把复现所需的最小 payload 放附件。\n边界：仅限测试授权包与测试账号；真实用户数据只取最小样本并脱敏，不适用规模化遍历。",
+    "title": "移动端打穿的判定与取数边界",
+    "description": "规定移动/小程序打穿的最小证据与停止条件，避免只有截图无法复现，也避免把包打挂。",
+    "detail": "最小证据集：1) 包信息（文件名、版本号、SHA-256）；2) 设备与系统版本、是否 root/越狱、代理与证书方式；3) 复现步骤与原始请求/响应（含时间、账号角色）；4) 关键界面截图（含状态栏时间）；5) 绕过 Pinning/加固时记录脚本名与哈希。\n停止条件：证明可读/可写/可越权并取到样例即停，不遍历真实用户、不批量拉数据。\n取数：接口确认后按分页节奏抽样，落 out/ 分片；凭据进 vault。",
     "commands": [
       "sha256sum {{APP}}.apk",
       "adb shell getprop ro.build.version.release; adb shell getprop ro.product.model"
     ],
     "tags": [
       "mobile",
+      "app",
       "evidence",
-      "report"
+      "pinning"
     ],
     "layer": "evidence",
     "confidence": "observed",

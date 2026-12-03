@@ -58,7 +58,7 @@ tags:
 - `{"username":{"$ne":null},"password":{"$ne":null}}`、`{"$regex":"^a"}`、`{"$where":"sleep(5000)"}`；
 - 注意 JSON 请求体与参数污染（`username[$ne]=` 形式）。
 
-## 认证与授权
+## 认证与鉴权
 
 - 认证绕过：`admin'--`、密码重置可预测 token、Host 头投毒、X-Forwarded-For 伪造内网；
 - 越权（IDOR）：换对象 ID 水平越权、`{"role":"admin"}` 批量赋值、UUID 可枚举；

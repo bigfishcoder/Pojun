@@ -58,7 +58,7 @@
   {
     "title": "ACL 滥用：GenericAll/WriteDACL/GenericWrite",
     "description": "用 BloodHound 找可写 ACL 路径，评估能否重置口令/添加组成员/注册 SPN，形成域内提权链。",
-    "detail": "步骤：1) BloodHound 查 GenericAll/WriteDACL/GenericWrite/ForceChangePassword 边；2) 确认源主体对目标对象的实际权限；3) 用最小动作验证（改测试账号口令/加测试组）；4) 还原变更。验证：权限变更生效且可撤销。误报：继承权限/拒绝 ACE/对象受保护。",
+    "detail": "步骤：1) BloodHound 查 GenericAll/WriteDACL/GenericWrite/ForceChangePassword 边；2) 确认源主体对目标对象的实际权限；3) 用最小动作验证（改账号口令/加测试组）；4) 还原变更。验证：权限变更生效且可撤销。误报：继承权限/拒绝 ACE/对象受保护。",
     "commands": [
       "bloodhound-python -u '{{USER}}' -p '{{PASS}}' -d '{{DOMAIN}}' -ns {{DC}} -c ACL",
       "python3 -c \"print('use BloodHound path: {{PATH}}')\""
@@ -110,7 +110,7 @@
     "source": "https://attack.mitre.org/techniques/T1649/"
   },
   {
-    "title": "DCSync：复制权限验证",
+    "title": "DCSync：复制域内哈希",
     "description": "确认账号是否具备目录复制权限（DS-Replication-Get-Changes），只导出最小证明集。",
     "detail": "前置：已获得具备复制权限的账号（常为域管/Exchange/特定 ACL）。步骤：1) 用 secretsdump 触发 DCSync；2) 只导出测试/最小账号 hash 作为证明；3) 记录权限来源。验证：成功获取域内账号 hash。误报：权限不足/DC 限制。",
     "commands": [

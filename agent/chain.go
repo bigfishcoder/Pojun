@@ -31,7 +31,7 @@ func chainNext(dim string) (string, string) {
 	case dimSSRF:
 		return dimRecon, "用 SSRF 探测内网服务与云元数据，找出下一跳可打的服务"
 	case dimCredReuse:
-		return dimLateral, "用已拿到的凭据尝试横向下一个系统（先确认授权边界内的目标）"
+		return dimLateral, "用已拿到的凭据尝试横向下一个系统（先确认目标在打击边界内）"
 	case dimPayment:
 		return dimDataExport, "验证支付/订单状态机被篡改后能产生多少实际影响（测试订单、金额、回调），取证后停止"
 	case dimPrivesc:

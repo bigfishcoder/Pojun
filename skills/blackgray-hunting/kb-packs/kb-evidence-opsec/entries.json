@@ -2,7 +2,7 @@
   {
     "title": "证据链最小闭环：命令/响应/流量/哈希",
     "description": "一条 finding 必须具备可复现命令、关键响应、流量 ID 与文件哈希，避免只有截图。",
-    "detail": "记录项：1) 请求（方法/URL/关键 header/body，凭据脱敏）；2) 响应（状态码/关键字段/长度）；3) traffic_id（录制代理）；4) 证据文件 SHA-256；5) 测试账号角色与时间（UTC+8）；6) 目标与范围声明。验证：换人按记录复现，响应关键字段一致。误报：只有截图/无请求；截断响应导致无法判断。",
+    "detail": "记录项：1) 请求（方法/URL/关键 header/body，凭据脱敏）；2) 响应（状态码/关键字段/长度）；3) traffic_id（录制代理）；4) 证据文件 SHA-256；5) 账号角色与时间（UTC+8）；6) 目标与范围声明。验证：换人按记录复现，响应关键字段一致。误报：只有截图/无请求；截断响应导致无法判断。",
     "commands": [
       "curl -sS -D headers.txt -o body.txt 'https://{{TARGET}}/api/me' -H 'Cookie: {{COOKIE}}'",
       "sha256sum headers.txt body.txt",
@@ -19,9 +19,9 @@
     "source": "https://owasp.org/www-project-web-security-testing-guide/"
   },
   {
-    "title": "证据分级：L1/L2/L3 与 SRC 接收",
-    "description": "按“现象→可利用→影响”分级，避免把版本匹配/无影响证明报成 high。",
-    "detail": "L1：现象/信息泄露（无敏感数据）；L2：可利用但影响有限（单用户/低敏）；L3：可复现的越权读数据/RCE/提权/资金影响。SRC 常见退回：仅版本匹配、仅 200、无真实影响、无法复现、超出范围。验证：L3 需请求/响应、账号角色、影响字段或命令输出。\n边界：L1/L2 不作为独立漏洞提交，仅作为 L3 证据链的辅助描述；客户明确排除低危时直接忽略。",
+    "title": "战果分级：现象/可利用/已拿下",
+    "description": "按「看到现象→能用→已拿到」分级，避免把版本匹配当战果，也避免低价值入口占满注意力。",
+    "detail": "L1 现象：信息泄露/版本匹配，无敏感数据；\nL2 可利用：单用户越权/低敏读取，能复现但收益有限；\nL3 已拿下：可复现的越权读全量数据/RCE/提权/后台权限/资金影响。\n推进规则：L2 是跳板不是终点，优先把 L2 打成 L3；L1 只作线索，不占任务主线。\n验证：L3 要有请求/响应、账号角色、影响字段或命令输出。\n边界：只有版本号没有行为验证的，一律按 L1 记，不往上抬。",
     "commands": [
       "curl -sS -H 'Authorization: Bearer {{TOKEN_A}}' 'https://{{TARGET}}/api/orders/{{ID_B}}' -o proof.json -w '%{http_code}\\n'",
       "jq '{id,user_id,amount,email}' proof.json 2>/dev/null"
@@ -29,17 +29,17 @@
     "tags": [
       "evidence",
       "severity",
-      "src",
-      "acceptance"
+      "exploit",
+      "triage"
     ],
     "layer": "evidence",
     "confidence": "observed",
     "source": "https://owasp.org/www-project-web-security-testing-guide/"
   },
   {
-    "title": "流量绑定：finding 与原始请求",
-    "description": "把漏洞与录制流量绑定，报告/复测能回到原始请求，而不是只剩文字描述。",
-    "detail": "步骤：1) 通过平台代理发请求；2) traffic_search 找到请求；3) bind_finding_traffic 绑定 baseline/proof；4) 证据入库时 pin 流量；5) 报告引用 traffic_id。验证：traffic_get 能取回同一请求/响应。误报：只绑定 baseline 没绑定 proof；流量被 GC（证据模式需 pin）。",
+    "title": "流量绑定：战果与原始请求",
+    "description": "把战果与录制流量绑定，之后回访、复用或交接都能回到原始请求，而不是只剩文字描述。",
+    "detail": "步骤：1) 通过平台代理发请求；2) traffic_search 找到请求；3) bind_finding_traffic 绑定 baseline/proof；4) 证据入库时 pin 流量；5) 战果条目引用 traffic_id。\n验证：traffic_get 能取回同一请求/响应。\n误报：只绑定 baseline 没绑定 proof；流量被 GC（证据模式需 pin）。",
     "commands": [
       "curl -sS -x http://127.0.0.1:8788 'https://{{TARGET}}/api/me' -H 'Cookie: {{COOKIE}}' -o /dev/null -w '%{http_code}\\n'"
     ],
@@ -47,33 +47,32 @@
       "evidence",
       "traffic",
       "binding",
-      "report"
+      "record"
     ],
     "layer": "evidence",
     "confidence": "observed",
     "source": "https://owasp.org/www-project-web-security-testing-guide/"
   },
   {
-    "title": "报告结构：标题/概述/复现/影响/修复",
-    "description": "用固定结构写 finding，减少 SRC 退回与复测争议。",
-    "detail": "标题：资产+漏洞类型+影响（如“某系统订单接口越权读取他人订单”）。概述：一句话根因。复现：前置条件、账号角色、编号步骤、curl/请求。证据：响应关键字段、traffic_id、哈希。影响：能读/改什么、影响多少用户/数据。修复：具体代码/配置/版本。",
+    "title": "战果条目结构：入口/复现/权限/数据/去向",
+    "description": "用固定结构记每条战果，交接或复盘时不用重新猜。",
+    "detail": "入口：资产+路径+参数（如某系统 /api/orders 的 id 参数）。\n复现：前置条件、账号、编号步骤、curl。\n权限：拿到的角色与能做的事（读/写/执行）。\n数据：能取到什么表/字段/条数。\n去向：shell 位置、凭据存放、数据落地路径。\n附：traffic_id 与文件哈希。",
     "commands": [
       "printf '%s\\n' '1. 登录 A 账号' '2. 请求 /api/orders/{B_ID}' '3. 返回 B 的订单' > repro.txt"
     ],
     "tags": [
-      "report",
+      "record",
       "evidence",
-      "src",
-      "template"
+      "structure"
     ],
     "layer": "evidence",
     "confidence": "observed",
     "source": "https://owasp.org/www-project-web-security-testing-guide/"
   },
   {
-    "title": "复测：修复验证与回归",
-    "description": "按原请求复测修复，记录 pass/fail 与新证据，避免“已修复”无依据。",
-    "detail": "步骤：1) 保存原始请求/账号；2) 修复后重放；3) 对比状态码/响应字段；4) 尝试绕过（编码/参数污染/旧接口）；5) 更新 finding 状态与证据版本。验证：原利用不再成立或影响被限制。误报：缓存/旧实例/灰度未覆盖。",
+    "title": "回访：目标补洞后的再验证",
+    "description": "按原请求回访，记录洞还在不在、有没有换形态，别把「已修复」当结论。",
+    "detail": "步骤：1) 保存原始请求/账号；2) 隔一段时间重放；3) 对比状态码/响应字段；4) 尝试绕过（编码/参数污染/旧接口）；5) 更新战果状态与证据版本。\n验证：原利用不再成立或影响被限制。误报：缓存/旧实例/灰度未覆盖。",
     "commands": [
       "curl -sS -H 'Authorization: Bearer {{TOKEN_A}}' 'https://{{TARGET}}/api/orders/{{ID_B}}' -o retest.json -w '%{http_code}\\n'",
       "diff -u proof.json retest.json | head -40"
@@ -82,24 +81,24 @@
       "retest",
       "evidence",
       "regression",
-      "src"
+      "record"
     ],
     "layer": "evidence",
     "confidence": "observed",
     "source": "https://owasp.org/www-project-web-security-testing-guide/"
   },
   {
-    "title": "脱敏：报告与证据的边界",
-    "description": "对个人信息、凭据、内网地址做最小必要脱敏，同时保持可复现性。",
-    "detail": "规则：1) 账号/手机/邮箱保留前 2-3 位；2) 凭据只留类型/来源，不写明文；3) 内网 IP 可保留网段，主机名脱敏；4) 业务数据只留证明字段（如订单号尾号、金额）；5) 原始证据存受控目录，报告用脱敏副本。验证：脱敏后仍能说明影响。\n边界：脱敏映射表只存本地受控目录，不随报告分发；法律要求原文取证时按委托方流程另行交接。",
+    "title": "数据落地：原始件与出库包分离",
+    "description": "原始件全量本地加密留存，出库包只带必要样例；两套目录不混。",
+    "detail": "规则：1) 原始件目录 raw/ 只增不改，按目标+日期分目录；2) 出库包 out/ 只放证明字段与样例（订单号尾号、金额、统计口径）；3) 凭据单独存 vault，不进出库包；4) 内网地址在出库包里换成代号；5) 两套目录都记 SHA-256 清单。\n验证：出库包能说明影响，又不暴露自己与目标的全量数据。",
     "commands": [
       "sed -E 's/(1[3-9][0-9])[0-9]{8}/\\1********/g; s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<email>/g' body.txt > body.redacted.txt"
     ],
     "tags": [
       "evidence",
-      "redaction",
-      "privacy",
-      "report"
+      "storage",
+      "packaging",
+      "opsec"
     ],
     "layer": "evidence",
     "confidence": "observed",

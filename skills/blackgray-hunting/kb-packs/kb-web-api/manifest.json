@@ -9,5 +9,6 @@
     "https://owasp.org/www-project-web-security-testing-guide/",
     "https://portswigger.net/web-security"
   ],
-  "entry_count": 19
+  "entry_count": 19,
+  "sha256": "f08c9404bce8051759174bb32a8ef33c7fc8a657b87d7a989ac3c138d10e0bcb"
 }

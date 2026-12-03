@@ -1,2 +1,5 @@
+# 统一按 LF 入库：Windows 编辑器保存成 CRLF 也不会在 git 里产生整仓库假改动。
+# 下面的 .bat / .sh 规则优先于本行（gitattributes 后面的规则覆盖前面的）。
+* text=auto eol=lf
 *.bat text eol=crlf
 *.sh  text eol=lf

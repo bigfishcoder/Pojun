@@ -87,7 +87,7 @@ export function BatchCreateDialog({ onCreated }: { onCreated: () => void }) {
           </div>
           <div className="space-y-1.5">
             <Label>共享目标（可选）</Label>
-            <Input value={sharedGoal} onChange={(e) => setSharedGoal(e.target.value)} placeholder="例如：完成授权范围内的漏洞验证" />
+            <Input value={sharedGoal} onChange={(e) => setSharedGoal(e.target.value)} placeholder="例如：拿下该站管理员权限并取数" />
           </div>
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             <input type="checkbox" checked={autopilot} onChange={(e) => setAutopilot(e.target.checked)} />

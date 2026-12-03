@@ -19,7 +19,7 @@ tags:
 - Azure：`http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://management.azure.com/`（需 Metadata: true）；
 - 拿到临时凭据立即核实权限（`aws sts get-caller-identity`），**只读验证**，不写不删。
 
-## 云凭据滥用（授权范围内）
+## 云凭据滥用
 
 - AWS：`aws configure` 后 `aws sts get-caller-identity` → `aws iam list-users/list-attached-user-policies`；
   S3：`aws s3 ls`、`aws s3 cp s3://bucket/file -`（只读样本）；

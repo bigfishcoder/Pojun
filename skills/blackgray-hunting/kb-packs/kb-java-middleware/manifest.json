@@ -9,5 +9,6 @@
     "https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data",
     "https://docs.spring.io/spring-boot/reference/actuator/endpoints.html"
   ],
-  "entry_count": 15
+  "entry_count": 15,
+  "sha256": "1942756d958e39048c88e95e7324efe1c83667cd08865539337fd55231659d74"
 }

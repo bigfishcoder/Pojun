@@ -15,7 +15,7 @@ import (
 
 func TestPickUpdateProxyOrder(t *testing.T) {
 	cases := []struct {
-		name                         string
+		name                        string
 		saved, env, install, global string
 		want, source                string
 	}{
@@ -102,8 +102,12 @@ func TestUpdateLastRunRoundTrip(t *testing.T) {
 	}
 	defer d.Close()
 	s := &Server{m: &Manager{pg: d}}
-	t.Cleanup(func() { _ = d.SetSetting(settingUpdateLastRun, "") })
-	_ = d.SetSetting(settingUpdateLastRun, "")
+	// 必须物理删除：写空串会在库里留一行，测试被中断时 cleanup 不执行，
+	// 页面就会把测试数据当成「上次更新失败」显示出来（0.9.73→0.9.74 的
+	// 下载超时记录就是这么来的）。
+	clear := func() { _, _ = d.Exec(`DELETE FROM settings WHERE key=$1`, settingUpdateLastRun) }
+	t.Cleanup(clear)
+	clear()
 	if _, ok := s.loadUpdateLast(); ok {
 		t.Fatal("空设置不应返回记录")
 	}
@@ -124,8 +128,18 @@ func TestUpdateProxyTestUsesInjectedProbe(t *testing.T) {
 	dsn, _, err := db.DSN()
 	if err == nil {
 		if d, derr := db.Open(dsn); derr == nil {
-			defer d.Close()
+			// 这个用例要把 update_proxy 置空才能走到注入探针；连共享库跑时
+			// 必须原样恢复，否则操作员配的更新代理会被测试顺手清掉。
+			prev, had, _ := d.GetSetting(settingUpdateProxy)
 			_ = d.SetSetting(settingUpdateProxy, "")
+			defer func() {
+				if had {
+					_ = d.SetSetting(settingUpdateProxy, prev)
+				} else {
+					_, _ = d.Exec(`DELETE FROM settings WHERE key=$1`, settingUpdateProxy)
+				}
+				d.Close()
+			}()
 		}
 	}
 	old := updateProxyProbe
@@ -231,10 +245,10 @@ func TestUpdateCheckReturnsRuntimeAndProxy(t *testing.T) {
 	}
 	var out struct {
 		Update map[string]any `json:"update"`
-		Proxy  string        `json:"update_proxy"`
-		Eff    string        `json:"update_proxy_effective"`
-		Source string        `json:"update_proxy_source"`
-		Latest string        `json:"latest"`
+		Proxy  string         `json:"update_proxy"`
+		Eff    string         `json:"update_proxy_effective"`
+		Source string         `json:"update_proxy_source"`
+		Latest string         `json:"latest"`
 	}
 	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)

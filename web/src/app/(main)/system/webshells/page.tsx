@@ -35,7 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import type { WebShellRow, WebShellStats } from "@/lib/types";
 
-// WebShell 台账（S2）：管理员手工登记/执行/探活；必须绑定任务并勾选已授权；
+// WebShell 台账（S2）：管理员手工登记/执行/探活；必须绑定任务并确认目标在任务范围内；
 // 全量审计。探活口径：HTTP 2xx/3xx 且响应含随机探活标记才算存活。
 export default function WebShellsPage() {
   const [rows, setRows] = React.useState<WebShellRow[]>([]);
@@ -146,7 +146,7 @@ export default function WebShellsPage() {
 
   const add = async () => {
     if (!form.authorized) {
-      toast.error("必须勾选“已授权”");
+      toast.error("必须确认目标在任务范围内");
       return;
     }
     setSaving(true);
@@ -209,7 +209,7 @@ export default function WebShellsPage() {
     <div className="space-y-4 p-4 md:p-6">
       <PageHeader
         title="WebShell 台账"
-        description="已获取 WebShell 的统一台账：管理员手工登记与执行；必须绑定任务并确认授权。请求模板加密存保险库，每次执行写审计；探活以「随机标记回显」为准，200 但无标记按失联计。"
+        description="已获取 WebShell 的统一台账：管理员手工登记与执行；必须绑定任务并确认目标在任务范围内。请求模板加密存保险库，每次执行写审计；探活以「随机标记回显」为准，200 但无标记按失联计。"
         actions={
           <>
             <span className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
@@ -343,7 +343,7 @@ export default function WebShellsPage() {
           <DialogHeader>
             <DialogTitle>登记 WebShell</DialogTitle>
             <DialogDescription>
-              仅用于书面授权主机。模板里用 <code>{"{cmd}"}</code> 或 <code>{"{b64}"}</code> 占位；GET 型 shell
+              只登记本任务目标上的马。模板里用 <code>{"{cmd}"}</code> 或 <code>{"{b64}"}</code> 占位；GET 型 shell
               可把占位符只写在 URL 上、请求体留空。
             </DialogDescription>
           </DialogHeader>
@@ -394,7 +394,7 @@ export default function WebShellsPage() {
             </div>
             <div className="flex items-center gap-2">
               <Checkbox checked={form.authorized} onCheckedChange={(v) => setForm({ ...form, authorized: !!v })} id="ws-auth" />
-              <Label htmlFor="ws-auth">我确认该主机在书面授权范围内</Label>
+              <Label htmlFor="ws-auth">我确认该主机在本任务打击范围内</Label>
             </div>
           </div>
           <DialogFooter>

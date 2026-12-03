@@ -1636,8 +1636,13 @@ func (m *Manager) SetTaskLimits(taskID string, timeoutSeconds, maxRounds *int, m
 		return nil, nil
 	}
 	updated, err := m.pg.SetTaskLimits(id, timeoutSeconds, maxRounds, maxRoundsSet)
-	if err != nil || updated == nil {
+	if err != nil {
 		return nil, err
+	}
+	if updated == nil {
+		// 任务不在 DB（已归档/已删除）：不能返回 (nil, nil)——调用方会把 nil 当成
+		// 「查到了但内存里没有」继续用旧对象，实际是这条 UPDATE 根本没命中。
+		return nil, fmt.Errorf("任务 %d 不存在或已删除", id)
 	}
 	m.mu.Lock()
 	task := m.tasks[taskID]

@@ -59,6 +59,8 @@ func (s *Server) createTasksBatch(w http.ResponseWriter, r *http.Request) {
 		Error string `json:"error,omitempty"`
 	}
 	results := make([]itemResult, 0, len(req.Items))
+	// 批量任务不暴露覆盖度开关，统一按单任务创建的缺省（开）处理。
+	batchCoverageOn := true
 	for i, it := range req.Items {
 		desc := strings.TrimSpace(it.Description)
 		if desc == "" {
@@ -77,6 +79,9 @@ func (s *Server) createTasksBatch(w http.ResponseWriter, r *http.Request) {
 			Name: strings.TrimSpace(it.Name), LLMProfileIDs: profiles,
 			TimeoutSeconds: timeout,
 			MaxRounds:      req.MaxRounds,
+			// 显式置 true：否则 opts.CoverageEnabled==nil 时批量任务与单任务创建口径不一致
+			// （单任务走的是 req.CoverageEnabled 的缺省 true），批量建出来的任务会静默关掉覆盖度。
+			CoverageEnabled: &batchCoverageOn,
 		})
 		if err != nil {
 			msg := err.Error()

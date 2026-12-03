@@ -41,6 +41,20 @@ func pypiIndex(id string) string {
 	}
 }
 
+// npmRegistry 返回与镜像预设对应的 npm registry；留空 = 用官方源。
+// wedecode 等 script 类工具走 `npm install -g`，国内直连 registry.npmjs.org
+// 常常超时失败（实测 wedecode 在 Kali 上 timeout 退出码 1）。
+func npmRegistry(id string) string {
+	switch id {
+	case "tencent":
+		return "https://mirrors.cloud.tencent.com/npm/"
+	case "tuna":
+		return "https://registry.npmmirror.com/"
+	default:
+		return ""
+	}
+}
+
 // aptSourceArgs copies just the APT source definitions to a temporary directory.
 // Passing the same options to update and install leaves the host source files
 // and all signature, suite, component and architecture settings intact.

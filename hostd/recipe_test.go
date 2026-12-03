@@ -121,6 +121,29 @@ func TestPipArgvIncludesProxy(t *testing.T) {
 	}
 }
 
+// TestPipArgvWithIndex 校验镜像 index 以 --index-url 拼进 --pip-args。这是
+// 国内直连 PyPI 卡死（uv SYN-SENT）的修复核心：只设 PIP_INDEX_URL 环境变量
+// 对 pipx 内部 uv 不生效，必须显式 --index-url。
+func TestPipArgvWithIndex(t *testing.T) {
+	w, ok := hosttools.Lookup("wafw00f")
+	if !ok {
+		t.Fatal("catalog 里应有 wafw00f")
+	}
+	idx := pypiIndex("tuna")
+	if idx == "" {
+		t.Fatal("tuna 预设应有 index")
+	}
+	argv := pipArgvWithIndex(w, "", idx)
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "--index-url="+idx) {
+		t.Errorf("index 未拼进 --pip-args: %v", argv)
+	}
+	// 留空时不应出现 --index-url。
+	if strings.Contains(strings.Join(pipArgvWithIndex(w, "", ""), " "), "--index-url") {
+		t.Errorf("空 index 不应带 --index-url")
+	}
+}
+
 // manual 类工具必须不可一键安装,否则 hostd 会去执行不存在的配方。
 func TestManualToolNotInstallable(t *testing.T) {
 	msf, ok := hosttools.Lookup("msfconsole")

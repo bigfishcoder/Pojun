@@ -40,6 +40,7 @@ func main() {
 		socketGroup = flag.String("socket-group", "", "socket 属组(留空=不改,通常填主服务的运行用户)")
 		check       = flag.Bool("check", false, "自检后退出(不启动服务)")
 		installAll  = flag.Bool("install-all", false, "安装 catalog 中所有缺失工具后退出")
+		mirror      = flag.String("mirror", "", "安装源镜像预设: tencent / tuna(留空=直连)")
 		showVer     = flag.Bool("version", false, "打印版本后退出")
 	)
 	flag.Parse()
@@ -62,7 +63,7 @@ func main() {
 		log.Printf("[hostd] 警告: 未检测到 apt/dnf,GitHub/pip 类工具仍可安装")
 	}
 	if *installAll {
-		runInstallAll(mgr)
+		runInstallAll(mgr, *mirror)
 		return
 	}
 
@@ -109,11 +110,18 @@ func main() {
 
 // runInstallAll 顺序安装 catalog 中所有缺失工具，供 install.sh --with-tools 预装。
 // 复用 hostd 的固定配方与串行队列；失败逐项打印，不中断后续安装。
-func runInstallAll(mgr hostd.PkgMgr) {
+func runInstallAll(mgr hostd.PkgMgr, mirror string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	hs := hostd.NewServer(ctx, log.New(os.Stderr, "", log.LstdFlags))
 	hs.Version = version
+	sources := hostd.InstallSources{APT: mirror, PyPI: mirror}
+	if err := sources.Validate(); err != nil {
+		log.Fatalf("[hostd] 非法镜像预设 %q: %v(可选 tencent / tuna)", mirror, err)
+	}
+	if mirror != "" {
+		log.Printf("[hostd] 安装源镜像: %s", mirror)
+	}
 	proxy := firstNonEmpty(os.Getenv("HTTPS_PROXY"), os.Getenv("https_proxy"), os.Getenv("HTTP_PROXY"), os.Getenv("http_proxy"))
 	if v, err := hostd.ValidateProxy(proxy); err == nil {
 		proxy = v
@@ -129,7 +137,7 @@ func runInstallAll(mgr hostd.PkgMgr) {
 		}
 		missing++
 		fmt.Printf("[install] %-20s %s\n", tool.ID, tool.Name)
-		job, err := hs.Start(ctx, tool.ID, proxy)
+		job, err := hs.StartWithSources(ctx, tool.ID, proxy, sources)
 		if err != nil {
 			failed++
 			fmt.Printf("[skip] %-20s %v\n", tool.ID, err)

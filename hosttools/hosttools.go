@@ -32,6 +32,11 @@ func init() {
 }
 
 // augmentPATH 把常见安装目录追加到进程 PATH。幂等：已在 PATH 里的不重复。
+//
+// 补 ~/.local/bin：pipx 的默认 bin 目录。pojun 以 systemd 服务运行时，进程环境
+// 只有 /usr/bin:/bin 一类的精简 PATH，于是「用 pipx 装的工具」在页面上一律显示缺失
+// （实测 frida/objection/certipy/semgrep/pacu… 全被漏判），而模型经 Bash 恰好也调不到。
+// 补进来后探测与执行看到同一份家底。
 func augmentPATH() {
 	extra := []string{
 		"/usr/local/bin",
@@ -39,6 +44,9 @@ func augmentPATH() {
 		"/opt/homebrew/bin",
 		"/opt/homebrew/sbin",
 		"/snap/bin",
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		extra = append(extra, filepath.Join(home, ".local", "bin"))
 	}
 	present := map[string]bool{}
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
@@ -235,6 +243,35 @@ var catalog = []Tool{
 	// 机器上没有 node 时那个 MCP 永远连不上（实测每次 worker 启动都报
 	// "npx: executable file not found in $PATH"）。
 	{Name: "nodejs", Bin: "node", Purpose: "Node 运行时(npx 随装,供 MCP 服务器用)", Kind: KindApt, Category: CatRuntime, Apt: "nodejs", Dnf: "nodejs"},
+
+	// ── 毒化面补齐（2026-12）：此前这些工具在 Kali 下已装但目录里不存在，
+	// 模型看不到 = 等于没装（SummaryText 只列 catalog 内项）。全部是 apt 一行。
+	{Name: "commix", Purpose: "命令注入检测与利用(OS command injection)", Kind: KindApt, Category: CatWeb, Apt: "commix", Dnf: "commix"},
+	{Name: "wpscan", Purpose: "WordPress 漏洞/插件/用户枚举", Kind: KindApt, Category: CatWeb, Apt: "wpscan", Dnf: "wpscan"},
+	{Name: "joomscan", Purpose: "Joomla 版本与漏洞枚举", Kind: KindApt, Category: CatWeb, Apt: "joomscan", Dnf: "joomscan"},
+	{Name: "droopescan", Purpose: "Drupal/SilverStripe/WordPress 等 CMS 枚举", Kind: KindPip, Category: CatWeb, Pip: "droopescan"},
+	{Name: "smbmap", Purpose: "SMB 共享枚举与读写(内网横向第一跳)", Kind: KindApt, Category: CatCred, Apt: "smbmap", Dnf: "smbmap"},
+	{Name: "enum4linux", Purpose: "SMB/RPC 用户/组/策略枚举", Kind: KindApt, Category: CatCred, Apt: "enum4linux", Dnf: "enum4linux"},
+	{Name: "enum4linux-ng", Purpose: "SMB/RPC 枚举(enum4linux 重写版,JSON 输出)", Kind: KindApt, Category: CatCred, Apt: "enum4linux-ng", Dnf: "enum4linux-ng"},
+	{Name: "mitm6", Purpose: "IPv6 DHCPv6 投毒(接管内网 DNS→NTLM 中继落点)", Kind: KindPip, Category: CatCred, Pip: "mitm6"},
+	{Name: "cewl", Purpose: "按目标页面生成定制口令字典", Kind: KindApt, Category: CatCred, Apt: "cewl", Dnf: "cewl"},
+	{Name: "crunch", Purpose: "规则化口令字典生成", Kind: KindApt, Category: CatCred, Apt: "crunch", Dnf: "crunch"},
+	{Name: "nbtscan", Purpose: "NetBIOS 主机名/共享发现", Kind: KindApt, Category: CatNetwork, Apt: "nbtscan", Dnf: "nbtscan"},
+	{Name: "snmpwalk", Purpose: "SNMP 配置/设备信息读取", Kind: KindApt, Category: CatNetwork, Apt: "snmp", Dnf: "net-snmp-utils"},
+	{Name: "onesixtyone", Purpose: "SNMP 团体名爆破", Kind: KindApt, Category: CatNetwork, Apt: "onesixtyone", Dnf: "onesixtyone"},
+	{Name: "swaks", Purpose: "SMTP 投递测试(钓鱼/邮件伪造验证)", Kind: KindApt, Category: CatOOB, Apt: "swaks", Dnf: "swaks"},
+	{Name: "setoolkit", Bin: "setoolkit", Purpose: "社会工程工具集(凭据采集页/邮件模板)", Kind: KindApt, Category: CatOOB, Apt: "set", Dnf: "set"},
+	{Name: "gophish", Purpose: "钓鱼演练平台(模板/发送/落地页/统计)", Kind: KindApt, Category: CatOOB, Apt: "gophish", Dnf: "gophish"},
+	{Name: "ldapsearch", Purpose: "LDAP 查询(AD 用户/组/SPN 枚举)", Kind: KindApt, Category: CatCred, Apt: "ldap-utils", Dnf: "openldap-clients"},
+	// 协议 CLI 客户端放在 CatNetwork 而不是 CatMiddleware：后者有「pip 包名必须是
+	// 合法单包名」的供应链校验（TestMiddlewarePipNamesAreExact），这些是 apt 包、
+	// 根本没有 pip 配方，放进中间件组会误伤那条防线。
+	// 命令名带 "cli" 前缀：catalog 的 id 就是 Bin，裸 "redis" 会与中间件组的
+	// pip 库条目同名、把库配方覆盖成 CLI 的 apt 配方；同理 "mysql"/"psql" 直接与
+	// 上面的仿冒包陷阱键撞名（mysql→pymysql）。二进制名仍是真实的 redis-cli/mysql/psql。
+	{Name: "redis-cli", Bin: "redis-cli", Purpose: "Redis 直连(未授权读写/写计划任务/主从复制 RCE)", Kind: KindApt, Category: CatNetwork, Apt: "redis-tools", Dnf: "redis"},
+	{Name: "mysql-client", Bin: "mysql", Purpose: "MySQL 直连(枚举库表/读写文件)", Kind: KindApt, Category: CatNetwork, Apt: "default-mysql-client", Dnf: "mariadb"},
+	{Name: "psql-client", Bin: "psql", Purpose: "PostgreSQL 直连(COPY 程序执行/大对象)", Kind: KindApt, Category: CatNetwork, Apt: "postgresql-client", Dnf: "postgresql"},
 
 	{Name: "nuclei", Purpose: "基于模板的漏洞扫描(漏洞情报联动)", Kind: KindGitHub, Category: CatWeb,
 		Repo: "projectdiscovery/nuclei", AssetTmpl: "nuclei_{ver}_linux_{arch}.zip"},
@@ -513,6 +550,109 @@ curl -fsSL --retry 3 --connect-timeout 15 --max-time 600 -o /tmp/msfinstall http
 chmod +x /tmp/msfinstall
 /tmp/msfinstall
 `},
+
+	// ── 武器库补齐第二批（2026-12）：按攻击链定位的真空区 ────────────────
+	//
+	// Web 深水区：现有目录只覆盖「发现/枚举/通用扫描」，一旦把注入点定性为
+	// SSTI/SSRF/走私/反序列化，就没有专用工具往下推。这几个全是「确认类型后
+	// 的专用利用通道」，缺了它们 agent 只能手搓 curl。
+	//
+	// tplmap 原仓库 clone 偶发超时（实测），配方改走 codeload tarball；
+	// gopicgo 等纯源码项目一律用 script 形态（git clone / 解包 + 符号链接），
+	// 避免 asset 命名随版本漂移。
+	{Name: "tplmap", Purpose: "SSTI 检测与利用(Jinja/Twig/Freemarker 等模板注入→RCE)", Kind: KindScript, Category: CatWeb,
+		Script: `set -e
+if [ ! -f /opt/tplmap/tplmap.py ]; then
+  rm -rf /opt/tplmap /tmp/tplmap.tgz
+  curl -fsSL --retry 3 --connect-timeout 15 --max-time 300 -o /tmp/tplmap.tgz https://codeload.github.com/epinna/tplmap/tar.gz/refs/heads/master
+  mkdir -p /opt/tplmap && tar -xzf /tmp/tplmap.tgz -C /opt/tplmap --strip-components=1 && rm -f /tmp/tplmap.tgz
+  python3 -m pip install --break-system-packages -q -r /opt/tplmap/requirements.txt || true
+fi
+chmod +x /opt/tplmap/tplmap.py
+ln -sf /opt/tplmap/tplmap.py /usr/local/bin/tplmap
+`},
+	{Name: "ssrfmap", Purpose: "SSRF 利用(gopher/file/dict 协议打内网)", Kind: KindScript, Category: CatWeb,
+		Script: `set -e
+if [ ! -f /opt/ssrfmap/ssrfmap.py ]; then
+  rm -rf /opt/ssrfmap
+  git clone --depth 1 https://github.com/swisskyrepo/SSRFmap /opt/ssrfmap
+  python3 -m pip install --break-system-packages -q -r /opt/ssrfmap/requirements.txt || true
+fi
+chmod +x /opt/ssrfmap/ssrfmap.py
+ln -sf /opt/ssrfmap/ssrfmap.py /usr/local/bin/ssrfmap
+`},
+	{Name: "nosqlmap", Purpose: "NoSQL 注入(MongoDB 认证绕过/盲注)", Kind: KindScript, Category: CatWeb,
+		Script: `set -e
+if [ ! -f /opt/nosqlmap/nosqlmap.py ]; then
+  rm -rf /opt/nosqlmap
+  git clone --depth 1 https://github.com/codingo/NoSQLMap /opt/nosqlmap
+  python3 -m pip install --break-system-packages -q pymongo || true
+fi
+chmod +x /opt/nosqlmap/nosqlmap.py
+ln -sf /opt/nosqlmap/nosqlmap.py /usr/local/bin/nosqlmap
+`},
+	{Name: "smuggler", Purpose: "HTTP 请求走私检测(CL.TE/TE.CL/TE.TE)", Kind: KindScript, Category: CatWeb,
+		Script: `set -e
+if [ ! -f /opt/smuggler/smuggler.py ]; then
+  rm -rf /opt/smuggler
+  git clone --depth 1 https://github.com/defparam/smuggler /opt/smuggler
+fi
+chmod +x /opt/smuggler/smuggler.py
+ln -sf /opt/smuggler/smuggler.py /usr/local/bin/smuggler
+`},
+	{Name: "phpggc", Purpose: "PHP 反序列化 gadget 链生成(配合 php 文件包含/phar)", Kind: KindScript, Category: CatExploit,
+		Script: `set -e
+if [ ! -x /opt/phpggc/phpggc ]; then
+  rm -rf /opt/phpggc
+  git clone --depth 1 https://github.com/ambionics/phpggc /opt/phpggc
+  chmod +x /opt/phpggc/phpggc
+fi
+ln -sf /opt/phpggc/phpggc /usr/local/bin/phpggc
+`},
+	{Name: "graphql-cop", Purpose: "GraphQL 端点安全审计(内省/深度查询/批量)", Kind: KindScript, Category: CatWeb,
+		Script: `set -e
+if [ ! -f /opt/graphql-cop/graphql-cop.py ]; then
+  rm -rf /opt/graphql-cop
+  git clone --depth 1 https://github.com/dolevf/graphql-cop /opt/graphql-cop
+fi
+chmod +x /opt/graphql-cop/graphql-cop.py
+ln -sf /opt/graphql-cop/graphql-cop.py /usr/local/bin/graphql-cop
+`},
+	{Name: "kiterunner", Bin: "kr", Purpose: "API 端点暴力枚举(按 wordlist + 前缀字典)", Kind: KindGitHub, Category: CatWeb,
+		Repo: "assetnote/kiterunner", AssetTmpl: "kiterunner_{ver}_linux_{arch}.tar.gz", BinInZip: "kr"},
+
+	// 内网与隧道：chisel/ligolo 只能覆盖「已有权限后建隧道」，
+	// 缺 HTTP 伪装隧道（reGeorg）、多级穿透（frp/gost）与综合内网扫描（fscan）。
+	// fscan 的资产名用 x64（既不是 amd64 也不是 x86_64），且只有 nolocal 这一种变体。
+	{Name: "fscan", Purpose: "内网综合扫描(主机存活/端口/弱口令/漏洞验证一条龙)", Kind: KindGitHub, Category: CatNetwork,
+		Repo: "shadow1ng/fscan", AssetTmpl: "fscan-nolocal_{ver}_linux_{arch4}", Raw: true},
+	{Name: "gost", Purpose: "多级代理/端口转发(SSH/WS/TLS 多协议隧道)", Kind: KindGitHub, Category: CatPivot,
+		Repo: "go-gost/gost", AssetTmpl: "gost_{ver}_linux_{arch}.tar.gz"},
+	{Name: "frp", Bin: "frpc", Purpose: "反向代理穿透(内网服务映射到公网/跳板)", Kind: KindGitHub, Category: CatPivot,
+		Repo: "fatedier/frp", AssetTmpl: "frp_{ver}_linux_{arch}.tar.gz", BinInZip: "frpc"},
+	{Name: "neoreg", Purpose: "HTTP 隧道(tunnel.jsp/php/aspx 伪装，过出网限制)", Kind: KindScript, Category: CatPivot,
+		Script: `set -e
+if [ ! -f /opt/neoreg/neoreg.py ]; then
+  rm -rf /opt/neoreg
+  git clone --depth 1 https://github.com/L-codes/Neo-reGeorg /opt/neoreg
+fi
+python3 -m pip install --break-system-packages -q requests urllib3 || true
+chmod +x /opt/neoreg/neoreg.py
+ln -sf /opt/neoreg/neoreg.py /usr/local/bin/neoreg
+`},
+
+	// 载荷与云：donut 做 .NET/PE 内存加载（msfvenom 之外的必备），
+	// cloudfox/pacu 覆盖 AWS 凭据到手后的资源枚举与利用。
+	{Name: "donut", Purpose: ".NET assembly/PE 内存加载载荷生成(免落盘执行)", Kind: KindApt, Category: CatExploit, Apt: "donut", Dnf: "donut"},
+	{Name: "pacu", Purpose: "AWS 攻击框架(凭据到手后的枚举/提权/横向)", Kind: KindPip, Category: CatCred, Pip: "pacu"},
+	{Name: "cloudfox", Purpose: "云环境攻击面枚举(AWS/Azure/GCP)", Kind: KindGitHub, Category: CatCred,
+		Repo: "BishopFox/cloudfox", AssetTmpl: "cloudfox-linux-{arch}.zip"},
+	{Name: "shellter", Purpose: "PE 可执行文件注入 shellcode(免杀向)", Kind: KindApt, Category: CatExploit, Apt: "shellter", Dnf: "shellter"},
+	// veil 的 apt 包只装 /usr/share/veil 骨架，/usr/bin/veil 是交互式 setup 脚本、
+	// 且识别不稳定性时真身入口在 /usr/share/veil/Veil.py——探测认后者，否则
+	// 「装了 veil，但体检说没有」。
+	{Name: "veil", Bin: "veil", Purpose: "载荷混淆框架(多语言免杀生成)", Kind: KindApt, Category: CatExploit, Apt: "veil", Dnf: "veil",
+		Detect: "any:path:/usr/share/veil/Veil.py,path:/opt/Veil/Veil.py"},
 }
 
 // normalize 补齐派生字段并做路径探测。
@@ -694,26 +834,41 @@ func Summary() map[string]any {
 // 用途必须带上——只给名字的话模型判断不出该在什么场景调哪个
 // （chisel / dalfox / feroxbuster 这类尤其明显）。
 //
+// 按攻击面分组输出（2026-12）：目录已到 128 项，平铺单行会让模型在长清单里
+// 迷失，也让每轮 prompt 多出一截。分组小标题本身承载语义（"凭据与口令"），
+// 模型按攻击阶段定位更快；输出量与平铺基本持平。空分类不输出。
+//
 // 曾经这个函数定义了却没有调用方：工具清单只进了 planner 的唤醒提示，
 // 而真正动手的 worker 看不到它——于是新装的一批工具一次都没被用起来。
 func SummaryText() string {
-	var b strings.Builder
-	avail := 0
+	byCat := map[Category][]Tool{}
 	for _, t := range Inventory() {
 		if !t.Available {
 			continue
 		}
-		avail++
-		if t.Purpose != "" {
-			b.WriteString("✓ " + t.Bin + " —— " + t.Purpose + "\n")
-		} else {
-			b.WriteString("✓ " + t.Bin + "\n")
+		byCat[t.Category] = append(byCat[t.Category], t)
+	}
+	avail := 0
+	var b strings.Builder
+	for _, c := range categoryOrder {
+		ts := byCat[c]
+		if len(ts) == 0 {
+			continue
+		}
+		b.WriteString("【" + CategoryLabel(c) + "】\n")
+		for _, t := range ts {
+			avail++
+			if t.Purpose != "" {
+				b.WriteString("✓ " + t.Bin + " —— " + t.Purpose + "\n")
+			} else {
+				b.WriteString("✓ " + t.Bin + "\n")
+			}
 		}
 	}
 	if avail == 0 {
 		return ""
 	}
-	return "可用工具 " + strconv.Itoa(avail) + " 个（都是本机 PATH 里可直接经 Bash 调用的命令）：\n" + b.String() +
+	return "可用工具 " + strconv.Itoa(avail) + " 个（都是本机 PATH 里可直接经 Bash 调用的命令，按攻击面分组）：\n" + b.String() +
 		"\n动手前先想一下这些工具能不能直接解决问题——别用 python3 从头造轮子，" +
 		"也别因为不认得某个工具的名字就忽略它。确实需要本机没有的工具时，" +
 		"在意图/小结里写清楚要装什么，不要自行安装。"

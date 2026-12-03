@@ -164,6 +164,14 @@ func (s *Server) Start(parent context.Context, toolID, proxy string) (*Job, erro
 	return s.start(parent, toolID, proxy, InstallSources{})
 }
 
+// StartWithSources 与 Start 相同,但允许指定安装源镜像预设(APT / PyPI)。
+// -install-all 预装与 Web「一键装齐」都走这里:国内网络直连 PyPI 会卡死在
+// SYN-SENT(实测 uv 8 分钟不动),必须把镜像真正下发到 pipx/uv 的 --pip-args,
+// 只设 PIP_INDEX_URL 环境变量对 pipx 内部 uv 不生效。
+func (s *Server) StartWithSources(parent context.Context, toolID, proxy string, sources InstallSources) (*Job, error) {
+	return s.start(parent, toolID, proxy, sources)
+}
+
 func (s *Server) start(parent context.Context, toolID, proxy string, sources InstallSources) (*Job, error) {
 	if err := sources.Validate(); err != nil {
 		return nil, err
@@ -229,6 +237,15 @@ func (s *Server) start(parent context.Context, toolID, proxy string, sources Ins
 			// 或装完仍是旧版本。不复检的话，任务显示「安装完成」而体检页
 			// 继续显示缺失，用户会反复点安装（2026-11-28 审计发现的死循环）。
 			if !tool.AvailableInPath() {
+				// pipx 自愈：被中断/超时留下的半成品 venv（入口为空、metadata
+				// 缺失）会让 pipx install 报「already installed」直接跳过，
+				// 结果是退出 0 但工具永远不可用（实测 objection 被之前的
+				// timeout 打断后就是这种假成功）。清除该 venv 后强制重装一次。
+				if tool.Kind == hosttools.KindPip && s.reinstallBrokenPip(ctx, j, tool, cleanProxy, sources) && tool.AvailableInPath() {
+					j.setState(StateDone)
+					j.append("[ok] 强制重装后可用\n")
+					break
+				}
 				err = fmt.Errorf("%s 安装命令已结束，但工具仍不可用", tool.Name)
 				j.setErr(err)
 				j.setState(StateFailed)
@@ -242,6 +259,35 @@ func (s *Server) start(parent context.Context, toolID, proxy string, sources Ins
 			j.ID, tool.ID, j.State, code, err)
 	}()
 	return j, nil
+}
+
+// reinstallBrokenPip 清理半成品 pipx venv 后强制重装一次。用于「退出 0 但
+// 工具不可用」的自愈路径。返回是否重装成功（命令退出 0）。
+func (s *Server) reinstallBrokenPip(ctx context.Context, j *Job, tool hosttools.Tool, proxy string, sources InstallSources) bool {
+	pkgs := strings.Fields(tool.Pip)
+	if len(pkgs) == 0 {
+		pkgs = []string{tool.Name}
+	}
+	if _, err := os.Stat("/usr/bin/pipx"); err != nil {
+		return false
+	}
+	j.append("[*] 检测到半成品 pipx 环境，清理后强制重装…\n")
+	uninstall := []string{"pipx", "uninstall"}
+	if runningAsRoot() {
+		uninstall = append(uninstall, "--global")
+	}
+	uninstall = append(uninstall, pkgs...)
+	if _, err := s.execLogged(ctx, j, uninstall[0], append([]string{"--force"}, uninstall[1:]...), proxyEnv(proxy)); err != nil {
+		// uninstall 失败不致命，下面 --force 重装仍会覆盖。
+		j.append("[warn] pipx uninstall 未成功，继续强制重装\n")
+	}
+	argv := pipArgvWithIndex(tool, proxy, pypiIndex(sources.PyPI))
+	// --force：绕过「already installed」直接覆盖。
+	if len(argv) >= 2 && argv[0] == "pipx" {
+		argv = append([]string{"pipx", "install", "--force"}, argv[2:]...)
+	}
+	code, err := s.execLogged(ctx, j, argv[0], argv[1:], scriptEnv(proxy, sources))
+	return err == nil && code == 0
 }
 
 // Get 取任务快照。
@@ -294,7 +340,7 @@ func (s *Server) run(ctx context.Context, j *Job, tool hosttools.Tool, proxy str
 	case hosttools.KindApt:
 		return s.runApt(ctx, j, tool, proxy, sources.APT)
 	case hosttools.KindGitHub:
-		return s.runGitHub(ctx, j, tool, proxy)
+		return s.runGitHub(ctx, j, tool, proxy, sources.APT != "")
 	case hosttools.KindPip:
 		return s.runPip(ctx, j, tool, proxy, sources.PyPI)
 	case hosttools.KindScript:
@@ -302,11 +348,15 @@ func (s *Server) run(ctx context.Context, j *Job, tool hosttools.Tool, proxy str
 		// 镜像下载，网络窗口差时 curl 没有内建超时会无限等待，把串行安装队列卡死
 		// （实测 jadx 的 release 下载阻塞 install-all 15 分钟以上）。
 		// timeout 命令来自 coreutils，Debian/Kali 默认自带；不存在时退回无超时。
+		//
+		// 镜像同样注入脚本 env：script 类里常有 `pip install -r requirements.txt`
+		// 和 `npm install -g`，直连 PyPI/npm 在国内会卡数分钟甚至 timeout 失败。
+		env := scriptEnv(proxy, sources)
 		limit := scriptInstallTimeout
 		if _, err := exec.LookPath("timeout"); err == nil {
-			return s.execLogged(ctx, j, "timeout", []string{limit, "/bin/sh", "-c", tool.Script}, proxyEnv(proxy))
+			return s.execLogged(ctx, j, "timeout", []string{limit, "/bin/sh", "-c", tool.Script}, env)
 		}
-		return s.execLogged(ctx, j, "/bin/sh", []string{"-c", tool.Script}, proxyEnv(proxy))
+		return s.execLogged(ctx, j, "/bin/sh", []string{"-c", tool.Script}, env)
 	}
 	return 1, fmt.Errorf("不支持的安装方式: %s", tool.Kind)
 }
@@ -357,11 +407,15 @@ func (s *Server) runApt(ctx context.Context, j *Job, tool hosttools.Tool, proxy,
 	if s.pkgMgr == PkgApt && preset != "" {
 		args, cleanup, err := aptSourceArgs("/etc/apt", preset)
 		if err != nil {
-			return 1, fmt.Errorf("准备 APT 镜像: %w", err)
+			// 找不到可改写的官方源时降级为直连，而不是整条安装失败：
+			// 部分系统中的 APT 源非标准结构（实测 Kali 上 mirror 反而让
+			// donut 直接失败），此时用系统默认源继续装才是正确行为。
+			j.append(fmt.Sprintf("[warn] 无法应用 APT 镜像(%v)，改用系统默认源\n", err))
+		} else {
+			defer cleanup()
+			sourceArgs = args
+			j.append(fmt.Sprintf("[*] APT 镜像: %s\n", preset))
 		}
-		defer cleanup()
-		sourceArgs = args
-		j.append(fmt.Sprintf("[*] APT 镜像: %s\n", preset))
 	}
 	// 先刷新索引;失败不致命(可能只是某个源不可达),继续尝试安装
 	update := aptUpdateArgv(s.pkgMgr, proxy)
@@ -383,9 +437,11 @@ func (s *Server) runApt(ctx context.Context, j *Job, tool hosttools.Tool, proxy,
 }
 
 func (s *Server) runPip(ctx context.Context, j *Job, tool hosttools.Tool, proxy, preset string) (int, error) {
-	argv := pipArgv(tool, proxy)
+	index := pypiIndex(preset)
+	argv := pipArgvWithIndex(tool, proxy, index)
 	env := proxyEnv(proxy)
-	if index := pypiIndex(preset); index != "" {
+	if index != "" {
+		// 同时设环境变量(裸 pip 通道),并以 --index-url 显式下发(pipx/uv 通道)。
 		env = append(env, "PIP_INDEX_URL="+index)
 		j.append(fmt.Sprintf("[*] PyPI 镜像: %s\n", preset))
 	}
@@ -446,12 +502,38 @@ func proxyEnv(proxy string) []string {
 	return append(env, "NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost")
 }
 
+// scriptEnv 在 proxyEnv 基础上叠加安装源镜像环境变量，供 script 类 recipe 里
+// 的 pip / npm / git 子命令识别。pip 认 PIP_INDEX_URL，npm 认 npm_config_registry，
+// git 用 GIT_CONFIG_COUNT 注入 url.insteadOf 把 github.com 重写到加速镜像。
+func scriptEnv(proxy string, sources InstallSources) []string {
+	env := proxyEnv(proxy)
+	if idx := pypiIndex(sources.PyPI); idx != "" {
+		env = append(env, "PIP_INDEX_URL="+idx, "UV_INDEX_URL="+idx)
+	}
+	if reg := npmRegistry(sources.APT); reg != "" {
+		env = append(env, "npm_config_registry="+reg)
+	}
+	// GitHub 直连在国内常 443 不通（实测连接 134s 后 Could not connect），
+	// script 类里大量 git clone https://github.com/... 会整批失败。用 gh-proxy
+	// 镜像重写，只对本进程生效，不写全局 gitconfig。
+	if sources.APT != "" {
+		env = append(env,
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=url.https://gh-proxy.com/https://github.com/.insteadOf",
+			"GIT_CONFIG_VALUE_0=https://github.com/",
+		)
+	}
+	return env
+}
+
 // runGitHub 从 GitHub Release 取单文件二进制并装到 /usr/local/bin。
-func (s *Server) runGitHub(ctx context.Context, j *Job, tool hosttools.Tool, proxy string) (int, error) {
+// mirror=true 时把 api.github.com / github.com 的下载地址重写到 gh-proxy 加速，
+// 绕开国内直连 github.com 443 不通（实测连接 134s 后 Could not connect）。
+func (s *Server) runGitHub(ctx context.Context, j *Job, tool hosttools.Tool, proxy string, mirror bool) (int, error) {
 	client := httpClient(proxy)
 
 	j.append(fmt.Sprintf("[*] 解析 %s 最新版本…\n", tool.Repo))
-	tag, err := latestTag(ctx, client, GitHubAPITagURL(tool))
+	tag, err := latestTag(ctx, client, GitHubAPITagURL(tool), mirror)
 	if err != nil {
 		return 1, fmt.Errorf("解析最新版本失败(可配置安装代理后重试): %w", err)
 	}
@@ -460,11 +542,11 @@ func (s *Server) runGitHub(ctx context.Context, j *Job, tool hosttools.Tool, pro
 	var urls []string
 	for _, tmpl := range strings.Split(tool.AssetTmpl, "||") {
 		if tmpl = strings.TrimSpace(tmpl); tmpl != "" {
-			urls = append(urls, GitHubAssetURL(tool, tmpl, tag))
+			urls = append(urls, mirrorGitHub(GitHubAssetURL(tool, tmpl, tag), mirror))
 		}
 	}
 	if len(urls) == 0 {
-		urls = []string{GitHubAssetURL(tool, tool.AssetTmpl, tag)}
+		urls = []string{mirrorGitHub(GitHubAssetURL(tool, tool.AssetTmpl, tag), mirror)}
 	}
 
 	var blob []byte
@@ -691,7 +773,7 @@ func httpClient(proxy string) *http.Client {
 	return c
 }
 
-func latestTag(ctx context.Context, client *http.Client, apiURL string) (string, error) {
+func latestTag(ctx context.Context, client *http.Client, apiURL string, mirror bool) (string, error) {
 	// 通道 1：GitHub API。共享出口 IP 常被 403 限流（Kali 实测 5 个 PD 工具全挂在这）。
 	tag, apiErr := latestTagViaAPI(ctx, client, apiURL)
 	if apiErr == nil && tag != "" {
@@ -702,12 +784,25 @@ func latestTag(ctx context.Context, client *http.Client, apiURL string) (string,
 	if repo, ok := strings.CutPrefix(apiURL, "https://api.github.com/repos/"); ok {
 		repo, _ = strings.CutSuffix(repo, "/releases/latest")
 		if repo != "" {
-			if tag, err := latestTagViaRedirect(ctx, client, "https://github.com/"+repo+"/releases/latest"); err == nil && tag != "" {
+			redir := mirrorGitHub("https://github.com/"+repo+"/releases/latest", mirror)
+			if tag, err := latestTagViaRedirect(ctx, client, redir); err == nil && tag != "" {
 				return tag, nil
 			}
 		}
 	}
 	return "", apiErr
+}
+
+// mirrorGitHub 在 mirror=true 时把 github.com 下载/API 地址重写到 gh-proxy。
+// api.github.com 不重写（gh-proxy 不代理 API），仅重写 github.com 站点。
+func mirrorGitHub(u string, mirror bool) string {
+	if !mirror {
+		return u
+	}
+	if strings.HasPrefix(u, "https://github.com/") {
+		return "https://gh-proxy.com/" + u
+	}
+	return u
 }
 
 func latestTagViaAPI(ctx context.Context, client *http.Client, apiURL string) (string, error) {

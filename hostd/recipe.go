@@ -134,6 +134,14 @@ func aptUpdateArgv(mgr PkgMgr, proxy string) []string {
 // tool.Pip 可以是**空格分隔的多个包**（中间件类工具常需一组库）。按空格拆成
 // 多个 argv 元素——不拆的话 "pika amqpstorm" 会被当成一个包名，装不上。
 func pipArgv(tool hosttools.Tool, proxy string) []string {
+	return pipArgvWithIndex(tool, proxy, "")
+}
+
+// pipArgvWithIndex 同 pipArgv,但额外把 indexURL 拼进 pipx 的 --pip-args。
+// pipx 启动时会新建环境并调内部 uv/pip,外部 export 的 PIP_INDEX_URL 不一定
+// 透传到这里;显式 --index-url 才是可靠通道(实测 pypi.tuna 三秒装完,
+// 直连 Fastly 会卡死在 SYN-SENT)。
+func pipArgvWithIndex(tool hosttools.Tool, proxy, indexURL string) []string {
 	pkgs := strings.Fields(tool.Pip)
 	if len(pkgs) == 0 {
 		pkgs = []string{tool.Name}
@@ -141,14 +149,17 @@ func pipArgv(tool hosttools.Tool, proxy string) []string {
 	if !tool.PipLibrary {
 		if _, err := os.Stat("/usr/bin/pipx"); err == nil {
 			argv := []string{"pipx", "install"}
-			// root 下必须 --global：否则入口脚本落 /root/.local/bin，
-			// 服务用户 pojun 既穿不过 /root 也不在 PATH（install.sh 同款坑）。
+			// root 下必须 --global:否则入口脚本落 /root/.local/bin,
+			// 服务用户 pojun 既穿不过 /root 也不在 PATH(install.sh 同款坑)。
 			if runningAsRoot() {
 				argv = append(argv, "--global")
 			}
 			pipArgs := "--no-cache-dir"
 			if proxy != "" {
 				pipArgs += " --proxy=" + proxy
+			}
+			if indexURL != "" {
+				pipArgs += " --index-url=" + indexURL
 			}
 			argv = append(argv, "--pip-args="+pipArgs)
 			return append(argv, pkgs...)
@@ -157,6 +168,9 @@ func pipArgv(tool hosttools.Tool, proxy string) []string {
 	argv := []string{"python3", "-m", "pip", "install", "--break-system-packages", "--no-cache-dir"}
 	if proxy != "" {
 		argv = append(argv, "--proxy", proxy)
+	}
+	if indexURL != "" {
+		argv = append(argv, "--index-url", indexURL)
 	}
 	return append(argv, pkgs...)
 }

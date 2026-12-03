@@ -1656,8 +1656,8 @@ install_tools(){
   else
     info "精简模式：GitHub 系工具/字典/pip/浏览器 MCP 跳过（Web「宿主环境」页可随时补装）"
   fi
-  # catalog 预装（v0.4.68）：宿主助手按 92 项工具目录补齐上面未覆盖的
-  # （移动逆向/内网穿透/二进制利用等），与 Web 一键安装同一套清单。
+  # catalog 预装（v0.4.68）：宿主助手按 128 项工具目录补齐上面未覆盖的
+  # （移动逆向/内网穿透/二进制利用/云原生等），与 Web 一键安装同一套清单。
   if [ "$TOOLS_CATALOG" = "1" ]; then
     install_catalog_tools
   else
@@ -1682,9 +1682,17 @@ install_catalog_tools(){
   fi
   # 弱网下 GitHub/pip 抖动是常态：失败项自动重试三轮（每轮只重装缺失项，
   # 已装好的直接跳过），大幅提高无人值守安装的成功率。
+  #
+  # 镜像预设：--mirror tencent|tuna / POJUN_MIRROR 透传给 -install-all，
+  # 让 apt 与 pipx/uv 走国内源。不传时直连 PyPI 在国内会卡死在 SYN-SENT
+  # （实测 uv 8 分钟不动），pipx 系工具全部装不上。
+  local mirror_args=()
+  if [ -n "${MIRROR:-}" ]; then
+    mirror_args=(-mirror "$MIRROR")
+  fi
   local attempt ok_any=0
   for attempt in 1 2 3; do
-    if "$bin" -install-all; then
+    if "$bin" -install-all "${mirror_args[@]}"; then
       ok "catalog 工具预装完成"
       ok_any=1
       break

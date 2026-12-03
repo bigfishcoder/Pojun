@@ -20,12 +20,15 @@ func TestWorkerSystemIncludesHostTools(t *testing.T) {
 }
 
 // 清单不能把 prompt 撑爆——它每次 worker run 都在 system prompt 里。
+// 预算与 hosttools 的 TestSummaryStaysCompact 同档（9000）：按攻击面分组后
+// 128 项目录实测 ~8.6KB（含 250+ 字节的用法守则）；用途字段是「会用对哪个
+// 工具」的唯一依据，不能为了省几个 KB 把它砍掉。
 func TestWorkerToolListStaysCompact(t *testing.T) {
 	txt := hosttools.SummaryText()
 	if txt == "" {
 		t.Skip("本机没有可用工具,跳过体积断言")
 	}
-	if len(txt) > 4000 {
+	if len(txt) > 9000 {
 		t.Errorf("工具清单 %d 字节,太大（每轮都进 system prompt）", len(txt))
 	}
 	// 每行都要带用途

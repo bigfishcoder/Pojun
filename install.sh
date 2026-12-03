@@ -46,6 +46,9 @@ INSTALL_PROXY="${INSTALL_PROXY:-${HTTPS_PROXY:-}}"
 MIRROR="${POJUN_MIRROR:-}"
 # macOS 自带 bash 3.2（不支持 ${var,,} 小写展开），用 tr 做兼容
 IMAGE="ghcr.io/$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
+# 工具链安装分组开关（choose_tool_groups 交互改写；ASSUME_YES/默认=全量）
+TOOLS_BASE=1; TOOLS_PENTEST=1; TOOLS_DOCS=1; TOOLS_GITHUB=1; TOOLS_CATALOG=1
+TOOLS_CHOSEN=0
 ASSUME_YES=0
 # 是否安装特权助手 pojun-hostd(提供「系统 → 宿主环境」页的一键安装)。
 # 默认装;不想让 Web 端具备装包能力时用 --no-installer 关掉。
@@ -337,6 +340,148 @@ configure_proxy(){
 }
 
 configure_proxy
+
+
+# ── 装机预检（宝塔式：先把环境摸清楚，问题前置暴露）────────────
+# 在选模式之前跑一遍：系统/内存/磁盘/systemd/网络可达性/端口占用。
+# 绝大多数是「报告 + 建议」；只有二进制模式下缺 systemd 会直接终止（硬前置）。
+preflight(){
+  info "── 装机预检 ──"
+  # 预检在 set -e + pipefail 下运行：每一条探测都必须容错（|| true），
+  # 否则 macOS df 不认 -PBG 这类平台差异会让脚本静默死亡（CI 实测）。
+  # 1) 系统与架构
+  local os_pretty=""
+  if [ -r /etc/os-release ]; then
+    # shellcheck disable=SC1091
+    os_pretty="$(. /etc/os-release 2>/dev/null; printf %s "${PRETTY_NAME:-}")" || true
+  fi
+  [ -n "$os_pretty" ] || os_pretty="$(uname -s) $(uname -r)"
+  info "系统: ${os_pretty} · 架构: $(uname -m)"
+  # 2) 内存与磁盘（阈值只是提醒；低于 1G 内存提示 swap）
+  local mem_mb disk_free_gb
+  if [ -r /proc/meminfo ]; then
+    mem_mb="$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo)" || true
+    if [ -n "$mem_mb" ] && [ "$mem_mb" -lt 1500 ] 2>/dev/null; then
+      warn "内存 ${mem_mb}MB 偏小：建议 ≥2G（含 swap 也可运行，但 LLM 任务并发建议 4G+）"
+    else
+      info "内存: ${mem_mb:-?}MB"
+    fi
+  fi
+  local df_path="."
+  [ -w /var/tmp ] && df_path=/var/tmp || true
+  if command -v df >/dev/null 2>&1; then
+    # 可移植口径：df -k -P（GNU/BSD 都支持）以 1K 块取 Available，换算 GB。
+    disk_free_gb="$( { df -k -P "$df_path" 2>/dev/null || true; } | awk 'NR==2{printf "%.0f", $4/1048576}')"
+    if [ -n "$disk_free_gb" ] && [ "$disk_free_gb" -lt 8 ] 2>/dev/null; then
+      warn "磁盘剩余 ${disk_free_gb}G 偏小：平台本体约 400MB；渗透工具链 + 文档渲染（LibreOffice）+ 任务数据建议 ≥10G"
+    else
+      info "磁盘（${df_path}）: 剩余 ${disk_free_gb:-?}G"
+    fi
+  fi
+  # 3) 二进制模式硬前置：systemd（macOS 走 launchd 分支，不在本检查）
+  if [ "$IS_MAC" != "1" ]; then
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+      info "systemd: 可用"
+    elif [ "$MODE" = "docker" ]; then
+      info "systemd: 不可用（Docker 模式不需要）"
+    elif [ "$MODE" = "binary" ]; then
+      die "未检测到 systemd（/run/systemd/system 不存在）：二进制部署以 systemd 管理服务。
+  容器/WSL 环境（无 systemd）请用 --mode=docker；确要在无 systemd 机器跑，见 docs/部署手册.md 手工章节。"
+    else
+      # MODE 尚未选择：不阻断，后续 choose_mode 选了 docker 则放过，选 binary
+      # 时 deploy_binary 自己还有一道 systemctl 检查兜底。
+      warn "systemd: 不可用——若接着选择二进制部署会在服务安装阶段失败；Docker 部署不受影响"
+    fi
+  fi
+  # 4) 网络可达性探测（GitHub API + GitHub 主页；6 秒超时，只报告不阻断）
+  local gh_api_ok=0 gh_web_ok=0
+  local P=()
+  [ -n "$INSTALL_PROXY" ] && P=$(proxy_curl_args "$INSTALL_PROXY") && P=($P)
+  if "${CURL[@]:-curl}" -o /dev/null -m 6 -fsI https://api.github.com >/dev/null 2>&1; then gh_api_ok=1; fi
+  if "${CURL[@]:-curl}" -o /dev/null -m 6 -fsI https://github.com >/dev/null 2>&1; then gh_web_ok=1; fi
+  if [ "$gh_api_ok" = "1" ] && [ "$gh_web_ok" = "1" ]; then
+    info "GitHub 直连: 可达"
+  elif [ "$gh_api_ok" = "1" ] || [ "$gh_web_ok" = "1" ]; then
+    warn "GitHub 部分可达（API=$gh_api_ok 主页=$gh_web_ok）：弱网环境下下载会走镜像候选与断点续传兜底"
+  else
+    warn "GitHub 直连不可达：下载将走内置镜像候选 + 断点续传；apt/pip 源建议用国内镜像（交互处会问）"
+    warn "若机器本身有代理，现在 Ctrl+C 退出并用 --install-proxy=<代理> 重跑是最稳的选择"
+  fi
+  # 5) 端口占用预检（二进制模式且未显式跳过）
+  if command -v ss >/dev/null 2>&1 && [ -n "$LISTEN_PORT" ]; then
+    if ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${LISTEN_PORT}\$"; then
+      warn "端口 ${LISTEN_PORT} 已被占用：若为旧版 Pojun 服务，安装会自动接管；否则请调整 --listen"
+    fi
+  fi
+  ok "预检完成"
+}
+
+# ── 工具链安装分组交互（宝塔式：让用户知道装什么、要多久）────────
+# 默认全装（与历史行为一致）；弱网/想先跑起来的用户可选精简，
+# 精简项随时可在 Web「系统 → 宿主环境」逐项/批量补装。
+choose_tool_groups(){
+  [ "$MODE" = "docker" ] && return 0
+  [ "$ASSUME_YES" = "1" ] && return 0
+  [ "$CAN_PROMPT" = "0" ] && return 0
+  [ "$TOOLS_CHOSEN" = "1" ] && return 0
+  printf '\n'
+  printf '渗透工具链安装方式？\n'
+  printf '  1) 全量安装（基础 + 渗透工具 + 文档渲染 + GitHub 系 + catalog 预装）\n'
+  printf '     最完整；弱网下约 30 分钟～2 小时，失败项自动三轮重试\n'
+  printf '  2) 精简安装（基础 + 渗透工具组）\n'
+  printf '     约 5～15 分钟；文档渲染/GitHub 系/catalog 随后在 Web「宿主环境」页按需补\n'
+  printf '  3) 暂不安装（只装平台本体）\n'
+  printf '     最快跑起来；工具全部在 Web「宿主环境」页按需一键安装\n'
+  local ans=""
+  read -r ans </dev/tty || ans=""
+  case "$ans" in
+    2) TOOLS_BASE=1; TOOLS_PENTEST=1; TOOLS_DOCS=0; TOOLS_GITHUB=0; TOOLS_CATALOG=0;;
+    3) TOOLS_BASE=0; TOOLS_PENTEST=0; TOOLS_DOCS=0; TOOLS_GITHUB=0; TOOLS_CATALOG=0;;
+    *) TOOLS_BASE=1; TOOLS_PENTEST=1; TOOLS_DOCS=1; TOOLS_GITHUB=1; TOOLS_CATALOG=1;;
+  esac
+  TOOLS_CHOSEN=1
+}
+
+# ── apt 源故障切换（失败超阈值时提议切换国内镜像并重试一次）────
+# 逻辑：关键基础包组逐包失败 >2 个时视为「源不可用/极慢」，交互提议切换
+# 清华镜像（备份原 sources.list；非交互场景只打印手工命令）。
+APT_MIRROR_TRIED=0
+apt_mirror_failover_offer(){
+  [ "$APT_MIRROR_TRIED" = "1" ] && return 1
+  [ "$IS_MAC" = "1" ] && return 1
+  command -v apt-get >/dev/null 2>&1 || return 1
+  APT_MIRROR_TRIED=1
+  warn "apt 关键包连续失败，疑似系统源不可用/极慢（国内环境常见）"
+  local switched=0
+  if [ "$ASSUME_YES" != "1" ] && [ "$CAN_PROMPT" = "1" ]; then
+    printf '是否切换 apt 源到清华镜像并重试？（原源自动备份）[y/N]: '
+    local ans=""
+    read -r ans </dev/tty || ans=""
+    case "$ans" in y|Y|yes) switched=1;; esac
+  fi
+  [ "$switched" = "1" ] || {
+    warn "手工切换命令（供参考）："
+    warn "  sudo cp -r /etc/apt/sources.list.d /tmp/apt-backup-d 2>/dev/null; sudo cp /etc/apt/sources.list /etc/apt/sources.list.pojun-backup"
+    warn "  sudo sed -i -E 's#https?://(archive|security|cn)\.ubuntu\.com#https://mirrors.tuna.tsinghua.edu.cn#g' /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2>/dev/null"
+    warn "  sudo apt-get update && 重跑本安装脚本"
+    return 1
+  }
+  local ts="https://mirrors.tuna.tsinghua.edu.cn/ubuntu/"
+  if [ -f /etc/apt/sources.list ]; then
+    cp /etc/apt/sources.list /etc/apt/sources.list.pojun-backup 2>/dev/null || true
+    sed -i -E 's#https?://(archive|security|cn)\.ubuntu\.com#'"$ts"'#g' /etc/apt/sources.list 2>/dev/null || true
+  fi
+  for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+    [ -f "$f" ] || continue
+    cp "$f" "$f.pojun-backup" 2>/dev/null || true
+    sed -i -E 's#https?://(archive|security|cn)\.ubuntu\.com#'"$ts"'#g' "$f" 2>/dev/null || true
+  done
+  local PP=()
+  [ -n "$INSTALL_PROXY" ] && PP=(-o "Acquire::http::Proxy=$INSTALL_PROXY" -o "Acquire::https::Proxy=$INSTALL_PROXY")
+  apt-get "${PP[@]}" update -qq 2>/dev/null || true
+  ok "apt 源已切换清华镜像（原源备份为 *.pojun-backup）"
+  return 0
+}
 
 # ── curl 的代理参数：按协议分发 ───────────────────
 #
@@ -765,6 +910,8 @@ choose_mode(){
   esac
   printf '\n'
 }
+
+preflight
 
 choose_mode
 normalize_listen
@@ -1451,22 +1598,38 @@ install_tools(){
     # 安装策略：先按组整装（快），整组失败再**逐包重试**。
     # 为什么必须逐包兜底：apt-get install 是原子事务，弱网下 200 个包里任何一个
     # 下载失败会让整组回滚——实测丢 git（script 类工具全挂 127）这类关键小包。
+    APT_FAIL_COUNT=0
     apt_install() {
       apt-get "${APT_PROXY[@]}" install -y "$@" >/dev/null 2>&1 && return 0
       local p
       for p in "$@"; do
         apt-get "${APT_PROXY[@]}" install -y "$p" >/dev/null 2>&1 \
-          || warn "  apt 缺包: $p"
+          || { warn "  apt 缺包: $p"; APT_FAIL_COUNT=$((APT_FAIL_COUNT+1)); }
       done
     }
-    # 关键基础包优先（git/ca 证书这类缺失会让后续 script 安装全面失败）
-    apt_install git jq perl ruby ca-certificates curl wget unzip openssl openssh-client netcat-openbsd
+    apt_install_failures() { printf %s "$APT_FAIL_COUNT"; }
+    # 关键基础包优先（git/ca 证书这类缺失会让后续 script 安装全面失败）；
+    # 失败超过 2 个触发镜像故障切换（切国内源重试一次）。
+    if [ "$TOOLS_BASE" = "1" ]; then
+      apt_install git jq perl ruby ca-certificates curl wget unzip openssl openssh-client netcat-openbsd
+      local base_fail
+      base_fail="$(apt_install_failures)"
+      if [ "${base_fail:-0}" -gt 2 ] 2>/dev/null; then
+        if apt_mirror_failover_offer; then
+          apt_install git jq perl ruby ca-certificates curl wget unzip openssl openssh-client netcat-openbsd
+        fi
+      fi
+    fi
     # 渗透工具组
-    apt_install nmap masscan sqlmap hydra whatweb nikto gobuster ffuf john \
-      dnsutils whois nodejs npm python3-impacket gitleaks imagemagick \
-      hashcat testssl.sh default-jre-headless apktool adb aapt awscli tcpdump sshuttle
+    if [ "$TOOLS_PENTEST" = "1" ]; then
+      apt_install nmap masscan sqlmap hydra whatweb nikto gobuster ffuf john \
+        dnsutils whois nodejs npm python3-impacket gitleaks imagemagick \
+        hashcat testssl.sh default-jre-headless apktool adb aapt awscli tcpdump sshuttle
+    fi
     # 文档渲染组（体积大、弱网下最容易拖垮整组，单独一组）
-    apt_install libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils
+    if [ "$TOOLS_DOCS" = "1" ]; then
+      apt_install libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils
+    fi
   elif command -v dnf >/dev/null 2>&1; then
     dnf "${DNF_PROXY[@]}" install -y nmap masscan sqlmap hydra whatweb nikto john nmap-ncat bind-utils unzip \
       nodejs python3-impacket ImageMagick hashcat openssl tcpdump \
@@ -1478,14 +1641,22 @@ install_tools(){
   ok "系统源工具安装完成"
 
   # 非系统源工具（Go 系 / GitHub Release），装不上的在 Web「系统 → 宿主环境」页按需装
-  install_github_tools
-  install_wordlists
-  install_pip_tools
-  install_browser_mcp
-  install_fonts
-  # catalog 预装（v0.4.68）：宿主助手按 90 项工具目录补齐上面未覆盖的
+  if [ "$TOOLS_GITHUB" = "1" ]; then
+    install_github_tools
+    install_wordlists
+    install_pip_tools
+    install_browser_mcp
+    install_fonts
+  else
+    info "精简模式：GitHub 系工具/字典/pip/浏览器 MCP 跳过（Web「宿主环境」页可随时补装）"
+  fi
+  # catalog 预装（v0.4.68）：宿主助手按 92 项工具目录补齐上面未覆盖的
   # （移动逆向/内网穿透/二进制利用等），与 Web 一键安装同一套清单。
-  install_catalog_tools
+  if [ "$TOOLS_CATALOG" = "1" ]; then
+    install_catalog_tools
+  else
+    info "精简模式：catalog 预装跳过（Web「宿主环境」页可随时一键装齐）"
+  fi
 }
 
 # ── catalog 预装：复用 hostd 的白名单配方与串行队列 ──────────
@@ -1798,6 +1969,7 @@ if [ "$WITH_TOOLS" = "1" ]; then
     fi
     ok "macOS 核心件安装完成（brew install 按需补其余工具）"
   else
+    choose_tool_groups
     install_tools
   fi
 fi

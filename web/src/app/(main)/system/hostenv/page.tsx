@@ -199,7 +199,7 @@ export default function HostEnvPage() {
       setJobsByTool((prev) => {
         const next = { ...prev };
         const byId = new Map(tools.map((t) => [t.id, t]));
-        for (const j of r.started) {
+        for (const j of startedList) {
           const t = byId.get(j.tool_id);
           if (!t) continue;
           next[j.tool_id] = {
@@ -215,16 +215,19 @@ export default function HostEnvPage() {
         }
         return next;
       });
-      if (r.started.length > 0) setSelectedJobTool(r.started[0].tool_id);
-      if (r.skipped.length > 0) {
+      // 防御：后端历史版本可能对空集合回 null（而不是 []），?. 避免 toast 崩溃。
+      const startedList = r.started ?? [];
+      const skippedList = r.skipped ?? [];
+      if (startedList.length > 0) setSelectedJobTool(startedList[0].tool_id);
+      if (skippedList.length > 0) {
         toast.warning(
-          `${r.started.length} 项已加入安装队列；${r.skipped.length} 项跳过（${r.skipped
+          `${startedList.length} 项已加入安装队列；${skippedList.length} 项跳过（${skippedList
             .slice(0, 3)
             .map((x) => x.tool_id)
-            .join("、")}${r.skipped.length > 3 ? " 等" : ""}）`,
+            .join("、")}${skippedList.length > 3 ? " 等" : ""}）`,
         );
       } else {
-        toast.success(`${r.started.length} 项已加入安装队列，将依次执行`);
+        toast.success(`${startedList.length} 项已加入安装队列，将依次执行`);
       }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "批量安装发起失败");

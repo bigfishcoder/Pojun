@@ -109,7 +109,7 @@ func (s *Server) hostFixEnsure(w http.ResponseWriter, r *http.Request, create bo
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) hostFixGet(w http.ResponseWriter, r *http.Request)  { s.hostFixEnsure(w, r, false) }
+func (s *Server) hostFixGet(w http.ResponseWriter, r *http.Request)    { s.hostFixEnsure(w, r, false) }
 func (s *Server) hostFixCreate(w http.ResponseWriter, r *http.Request) { s.hostFixEnsure(w, r, true) }
 
 // hostEnvCallbacks 把宿主环境操作暴露给 agent 域工具（buildDomainReg 装配）。
@@ -155,8 +155,8 @@ func (s *Server) hostFixInstall(ctx context.Context, ids []string) (any, error) 
 		ToolID string `json:"tool_id"`
 		Reason string `json:"reason"`
 	}
-	var started []jobOK
-	var skipped []skip
+	started := []jobOK{}
+	skipped := []skip{}
 	seen := map[string]bool{}
 	for _, id := range ids {
 		id = strings.TrimSpace(id)

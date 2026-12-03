@@ -332,6 +332,15 @@ func (s *Server) hostenvInstallBatch(w http.ResponseWriter, r *http.Request) {
 		}
 		started = append(started, jobOK{JobID: j.ID, ToolID: id})
 	}
+	if started == nil {
+		started = []jobOK{}
+	}
+	if skipped == nil {
+		skipped = []skip{}
+	}
+	// nil 切片会序列化成 null（而不是 []），前端 skipped.length 直接炸——
+	// 一键装齐全部成功/全部跳过这两个最常见路径都会踩（issue 反馈
+	// "can't access property \"length\", t.skipped is null"）。
 	writeJSON(w, 200, map[string]any{
 		"started": started,
 		"skipped": skipped,

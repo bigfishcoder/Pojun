@@ -3539,6 +3539,7 @@ function CreateTaskSheet({
   const [llmProfileIDs, setLLMProfileIDs] = React.useState<string[]>([]);
   const [creating, setCreating] = React.useState(false);
   const [timeoutMin, setTimeoutMin] = React.useState(""); // 任务级超时(分钟);空/0 = 不限时
+  const [maxRounds, setMaxRounds] = React.useState(""); // 任务级规划轮数上限;空=沿用系统设置,0=不限
   const [heartbeatMin, setHeartbeatMin] = React.useState("10"); // planner 心跳(分钟);默认10,下限10(与后端一致)
   const [seedFirstIntent, setSeedFirstIntent] = React.useState(false); // 创建时下发种子意图,worker 免等首轮 planner 直接开跑;默认关闭,走标准先规划再执行
   const [coverageEnabled, setCoverageEnabled] = React.useState(true); // 资产覆盖度功能;默认开。关闭=不计算/展示覆盖度、不累积范围、隐藏范围类工具(company 关联不受影响)
@@ -3610,6 +3611,10 @@ function CreateTaskSheet({
     setCreating(true);
     try {
       const timeoutSec = Math.max(0, Math.floor(Number(timeoutMin) || 0)) * 60;
+      // 轮数上限三态：空串 = null（沿用全局 auto_finish_max_rounds），0 = 不限，正整数 = 本任务上限。
+      // 后端会再夹一次 0–500，这里只负责把空串和非法输入收成 null。
+      const mrRaw = maxRounds.trim();
+      const maxRoundsVal = mrRaw === "" ? null : Math.max(0, Math.floor(Number(mrRaw) || 0));
       const heartbeatSec = Math.max(10, Math.floor(Number(heartbeatMin) || 10)) * 60; // 下限 10min，与后端归一一致
       await api.createTask({
         name: name.trim(),
@@ -3620,6 +3625,7 @@ function CreateTaskSheet({
         sourceTaskIds: sourceTaskIDs,
         companyIds: companyIDs,
         timeoutSeconds: timeoutSec,
+        maxRounds: maxRoundsVal,
         seedFirstIntent,
         planHeartbeatSeconds: heartbeatSec,
         coverageEnabled,
@@ -3640,6 +3646,7 @@ function CreateTaskSheet({
       setCompanyIDs([]);
       setLLMProfileIDs([]);
       setTimeoutMin("");
+      setMaxRounds("");
       setHeartbeatMin("10");
       setSeedFirstIntent(false);
       setCoverageEnabled(true);
@@ -3889,7 +3896,7 @@ function CreateTaskSheet({
               <CollapsibleTrigger className="group flex w-full items-center gap-2 border-t pt-4 font-medium text-sm">
                 <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
                 高级设置
-                <span className="ml-auto font-normal text-muted-foreground text-xs">超时 · 心跳 · 首个意图</span>
+                <span className="ml-auto font-normal text-muted-foreground text-xs">超时 · 轮数 · 心跳 · 首个意图</span>
               </CollapsibleTrigger>
               <CollapsibleContent className="grid gap-5 pt-5">
                 <div className="grid gap-2">
@@ -3905,6 +3912,23 @@ function CreateTaskSheet({
                   />
                   <p className="text-muted-foreground text-xs">
                     到点后触发优雅收尾（各 agent 写回 + planner 终局判定），任务进入 timeout 终态。
+                  </p>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="max-rounds">规划轮数上限（可选）</Label>
+                  <Input
+                    id="max-rounds"
+                    type="number"
+                    min={0}
+                    max={500}
+                    className="w-40"
+                    placeholder="留空 = 沿用系统设置"
+                    value={maxRounds}
+                    onChange={(e) => setMaxRounds(e.target.value)}
+                  />
+                  <p className="text-muted-foreground text-xs">
+                    0 = 不限；留空 = 沿用全局 auto_finish_max_rounds。与时间上限相互独立——任务还在推进、只是
+                    轮数快用完时，可以单独把这里放宽。
                   </p>
                 </div>
                 <div className="grid gap-2">

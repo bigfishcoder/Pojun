@@ -452,6 +452,12 @@ var builtinSkillVisibility = map[string][]string{
 	"rea-binary-reversing":      {"pentest", "worker"},
 	"rea-app-behavior-analysis": {"planner", "pentest", "worker"},
 	"rea-vuln-verification":     {"pentest", "worker"},
+	// 军团条令线（移植自 qisha）：调度条令是方向判断，绑规划者/主 Agent/指战员；
+	// 战术手册与打击速查是执行面手法，绑 worker/pentest。
+	// 不绑等于写了没人看得到——skill 存在但 agent 永远不点开，等于没写。
+	"legion-command": {"planner", "mainagent", "pentest"},
+	"legion-tactics": {"pentest", "worker"},
+	"strike-quickref": {"pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

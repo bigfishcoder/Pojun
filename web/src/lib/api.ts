@@ -378,6 +378,7 @@ export const api = {
     sourceTaskIds?: string[];
     companyIds?: number[];
     timeoutSeconds?: number;
+    maxRounds?: number | null;
     seedFirstIntent?: boolean;
     planHeartbeatSeconds?: number;
     coverageEnabled?: boolean;
@@ -393,6 +394,7 @@ export const api = {
       source_task_ids: input.sourceTaskIds ?? [],
       company_ids: input.companyIds ?? [],
       timeout_seconds: input.timeoutSeconds ?? 0,
+      max_rounds: input.maxRounds ?? null,
       seed_first_intent: input.seedFirstIntent ?? false,
       plan_heartbeat_seconds: input.planHeartbeatSeconds ?? 0, // 0 = 后端归一到默认 600(10min)
       coverage_enabled: input.coverageEnabled ?? true, // 默认开;false=关闭资产覆盖度功能
@@ -407,6 +409,7 @@ export const api = {
     llm_profile_id?: number;
     autopilot?: boolean;
     timeout_seconds?: number;
+    max_rounds?: number | null;
   }) =>
     post<{ items: { index: number; id?: string; error?: string }[]; created: number; total: number }>(
       "/tasks/batch",

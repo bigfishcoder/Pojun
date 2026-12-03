@@ -23,6 +23,7 @@ func (s *Server) createTasksBatch(w http.ResponseWriter, r *http.Request) {
 		LLMProfileID   *int64 `json:"llm_profile_id"`
 		Autopilot      *bool  `json:"autopilot"`
 		TimeoutSeconds int    `json:"timeout_seconds"`
+		MaxRounds      *int   `json:"max_rounds"` // 任务级规划轮数上限;省略/null=沿用系统设置,0=不限
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, "请求格式错误")
@@ -34,6 +35,10 @@ func (s *Server) createTasksBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Items) > 50 {
 		writeErr(w, 400, "单次最多 50 个任务")
+		return
+	}
+	if req.MaxRounds != nil && (*req.MaxRounds < 0 || *req.MaxRounds > db.MaxTaskRoundsLimit) {
+		writeErr(w, 400, "规划轮数上限必须在 0–500 之间（0=不限）")
 		return
 	}
 	var profiles []int64
@@ -71,6 +76,7 @@ func (s *Server) createTasksBatch(w http.ResponseWriter, r *http.Request) {
 		t, err := s.m.CreateTaskWithOptions(desc, goal, db.TaskCreateOptions{
 			Name: strings.TrimSpace(it.Name), LLMProfileIDs: profiles,
 			TimeoutSeconds: timeout,
+			MaxRounds:      req.MaxRounds,
 		})
 		if err != nil {
 			msg := err.Error()

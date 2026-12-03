@@ -19,7 +19,9 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -104,12 +106,14 @@ func (s *Server) restartTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 可选：本次重启顺带改上限。空 body 等价于只重启、不改预算。
+	// ContentLength 只挡住最常见的空 body；chunked 请求（-1）走 decode，读到 EOF
+	// 同样按「没给字段」处理——否则手写 chunked 的空 body 会被判成 400。
 	var req struct {
 		TimeoutSeconds *int        `json:"timeout_seconds"`
 		MaxRounds      optionalInt `json:"max_rounds"`
 	}
 	if r.Body != nil && r.ContentLength != 0 {
-		if err := decode(r, &req); err != nil {
+		if err := decode(r, &req); err != nil && !errors.Is(err, io.EOF) {
 			writeErr(w, 400, "请求体无效："+err.Error())
 			return
 		}
@@ -136,14 +140,6 @@ func (s *Server) restartTask(w http.ResponseWriter, r *http.Request) {
 	}
 	note := buildRestartNote(t, lifecycle.CompletedAt, rounds, facts, findings)
 
-	// 上限先落库并同步运行时句柄，再走重启；旧预算已经写进 note，不会被新值覆盖。
-	if req.TimeoutSeconds != nil || req.MaxRounds.Provided {
-		if _, err := s.m.SetTaskLimits(t.ID, req.TimeoutSeconds, req.MaxRounds.Value, req.MaxRounds.Provided); err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-	}
-
 	won, err := s.m.RestartTimeoutTask(t.ID, note)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -151,8 +147,18 @@ func (s *Server) restartTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if !won {
 		// 并发重复点击（或状态已被其它路径改变）：任务已不是 timeout。
+		// 上限放在这个守卫之后改，输家不会留下「上限被改过、任务却没重启」的副作用。
 		writeErr(w, 409, "任务不是超时状态，无需重复重启")
 		return
+	}
+
+	// 上限落库并同步运行时句柄（必须在下面的 Run/startDeadlineCoordinator 之前，
+	// 新的墙钟预算才从这一轮开始算）。改失败不阻塞重启：任务已经复位为 running，
+	// 只是沿用旧上限，记日志留痕。
+	if req.TimeoutSeconds != nil || req.MaxRounds.Provided {
+		if _, err := s.m.SetTaskLimits(t.ID, req.TimeoutSeconds, req.MaxRounds.Value, req.MaxRounds.Provided); err != nil {
+			log.Printf("[restart] task %s 改上限失败（任务已重启，沿用旧上限）: %v", t.ID, err)
+		}
 	}
 
 	// 图谱侧：留一条 fact 让 planner 在上下文里看到重启背景（复用任务根 spawns 链）。

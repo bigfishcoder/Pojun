@@ -28,7 +28,7 @@ tags:
 | GitLab | CVE-2021-22205（exiftool） | `gitlab` | 未认证图片上传 RCE |
 | JVM 系泛用 | JNDI 回连 | — | JNDI 注入工具起 LDAP/RMI 服务收回连 |
 
-**流程**：钉死版本 → 上表对照 → `nuclei -u <目标> -tags <tag>`（本地模板已内置）→ 验证命中 → 放 payload → 回连/回显取证。
+**流程**：钉死版本 → 上表对照 → `nuclei -u <目标> -tags <tag>`（本地模板已内置）→ 验证命中 → 放 payload → 回连/回显。
 
 ## 二、版本指纹方法论（打之前先钉死）
 
@@ -50,11 +50,11 @@ tags:
 - **备份/源码压缩包**：`.zip/.tar.gz/.bak` + 常见名（www/backup/site）；
 - **默认凭据面**：admin/admin、admin/123456 类 + 产品专属默认（登录面 ≤5 组失败即停，遵守最小伤害）；
 - **vm2/JS 沙箱**：版本对应公开逃逸 payload 直查；
-- **不出网 RCE**：回连不通时改写文件落地（webshell/计划任务/SSH key）取证。
+- **不出网 RCE**：回连不通时改写文件落地（webshell/计划任务/SSH key）。
 
 ## 五、纪律
 
-- payload 只对**已授权范围**放；JNDI/回连地址用任务声明的出口；
+- payload 只对**任务范围内的目标**放；JNDI/回连地址用任务声明的出口；
 - 每发 payload 前问：版本钉死了吗？nuclei 验证过了吗？**凭印象放弹是最大的浪费来源**；
 - 本表没有的指纹 → 先 nuclei 全 tag 探一轮 → 再查漏洞情报库（search_vulns）→ 最后才手工摸索；
 - 打成功的 payload **立即写成自包含 fact**（指纹+精确 payload+验证方式），供同族资产迁移。

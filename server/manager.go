@@ -1623,6 +1623,11 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 
 // SetTaskLimits 更新单任务的时间/轮数上限，并把新值同步到运行时句柄。
 // 返回 nil task 表示任务不在内存里（已归档/已删除），调用方按原对象继续即可。
+//
+// 并发前提：plannerLoop 会在 recordAndEvaluateAutoFinish 里读 task.MaxRounds，这里
+// 是直接写同名字段。当前唯一调用方是超时重启（status=timeout），此时引擎循环已停，
+// 不存在并发读写。若将来要在运行中的任务上改上限，得先把这两个字段挪进
+// lifecycleState 由 taskStateMu 统一保护。
 func (m *Manager) SetTaskLimits(taskID string, timeoutSeconds, maxRounds *int, maxRoundsSet bool) (*Task, error) {
 	m.taskStateMu.Lock()
 	defer m.taskStateMu.Unlock()

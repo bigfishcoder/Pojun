@@ -83,7 +83,9 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 	// pending 是引擎合成的「被中断」结果（tool_use id）：先压着，等钩子链报上这次调用的
 	// 真实结果再落账。引擎可能在上限到点时给一次其实已经成功的调用合成这条结果，
 	// 见 capture_ledger.go。
-	var pending string
+	// 用切片而不是单个槽位：一轮里若有多个工具在同一瞬间被合成中断，单槽位会让前一条
+	// 永远等不到落账（后一条直接覆盖它），活动流就少了一条 tool_result。
+	var pending []string
 	recordToolResult := func(id, out string, isErr bool) {
 		lastTool.done(id)
 		auditTrace.Complete(id, out, isErr)
@@ -92,19 +94,21 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 		delete(toolSince, id)
 		delete(toolKeys, id)
 	}
-	// resolveInterrupted 落账压着的那条结果：钩子链报上了真实结果就用它，否则照记引擎
+	// resolveInterrupted 落账压着的那些结果：钩子链报上了真实结果就用它，否则照记引擎
 	// 合成的「被中断」。
 	resolveInterrupted := func() {
-		if pending == "" {
+		if len(pending) == 0 {
 			return
 		}
-		id := pending
-		pending = ""
-		out, isErr := harnessInterruptedResult, true
-		if text, errFlag, ok := ledger.take(toolKeys[id], toolSince[id]); ok {
-			out, isErr = text, errFlag
+		ids := pending
+		pending = nil
+		for _, id := range ids {
+			out, isErr := harnessInterruptedResult, true
+			if text, errFlag, ok := ledger.take(toolKeys[id], toolSince[id]); ok {
+				out, isErr = text, errFlag
+			}
+			recordToolResult(id, out, isErr)
 		}
-		recordToolResult(id, out, isErr)
 	}
 
 	var finalText string
@@ -153,7 +157,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 				if text, errFlag, ok := ledger.take(toolKeys[id], toolSince[id]); ok {
 					recordToolResult(id, text, errFlag)
 				} else {
-					pending = id
+					pending = append(pending, id)
 				}
 				continue
 			}

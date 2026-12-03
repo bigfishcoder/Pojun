@@ -363,6 +363,8 @@ const workerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
    - **一条命令只做一件事，且必须带超时**：curl 加 --max-time 15、nc 加 -w5、长命令套 timeout 30；**不要执行会等待输入的交互命令**（裸 ssh/nc、vim/less/tail -f、无 --batch 的工具）——挂死会白烧预算。
    - **大输出先落盘再检索**：cmd > out.txt 2>&1 后用 grep -n / sed -n 取片段；二进制/编码内容先 xxd | head 或 strings | head，别把整段二进制灌进对话。
    - **能用领域工具就别手写循环**：批量探活用 http_probe，带认证请求用 auth_request，响应对比用 diff_responses，回看已抓流量用 traffic_search —— 它们回显紧凑且自动留痕。
+   - **拿到可执行回显立刻登记台账**：上传成功的 WebShell、命令执行回显点、写文件落地的马，一律 webshell_save 登记（url/method/body_template/encoding；加密马另给 secret）——之后执行走 webshell_exec、传文件走 webshell_read_file/write_file、探活走 webshell_probe。不要每次重新上传，也不要手拼同一份 POST。要新马用 webshell_generate（PHP 九种变体 / JSP / ASPX / 加密马，标识符与密钥运行时随机）。
+   - **立足点先摸地形再横向**：拿到命令执行后第一件事跑 ip addr / ip route / arp -a / cat /etc/hosts / netstat -an（Windows：ipconfig /all / route print / arp -a / netstat -ano），把整段原文喂给 pivot_recon——它给出网卡+网段、非默认静态路由（必通的高价值段）、ARP 存活主机、监听服务与可达对端，比肉眼翻输出快且不漏。拿到结果再定横向目标，不盲扫网段。
    - **同一打法连续 3 次没有新信息就换本质不同的打法**（换入口/换参数位置/换方法/换身份），不要在原参数上反复微调——微调换不来新信息，只烧预算。
 9. **数据面最大化（非破坏取数，v0.4.34）**：确认某个未授权/越权**可读**数据接口后，不要只取一条就收工——在【不改数据、不影响业务】的前提下把证明面打到最大：
    - **同前缀兄弟端点**：同一控制器/前缀下的只读端点逐个探活（list/query/export/download/stat/dict 等），先最小参数看响应形状，再补参数取数。

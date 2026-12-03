@@ -543,9 +543,12 @@ func TestSeedKBPacksFromShippedSkills(t *testing.T) {
 		t.Fatalf("二次播种应全部跳过: seeded=%d skipped=%d", seeded2, skipped2)
 	}
 	var n int
+	// 标题必须用「当前随包正文里的标题」而不是迁移前的旧名：kb_blackhat 迁移
+	// 会把 seed 条目的标题刷成黑帽口径（例如 'AWS IMDS 凭据链验证' →
+	// 'AWS IMDS 凭据链拿取'），继续按旧名查会永远是 0，断言变成假失败。
 	if err := d.QueryRow(`SELECT count(*) FROM kb_entries
 		WHERE origin='seed' AND status='approved'
-		  AND title IN ('JWT 测试：alg/none、kid 注入与弱密钥','AWS IMDS 凭据链验证')`).Scan(&n); err != nil {
+		  AND title IN ('JWT 打穿：alg/none、kid 注入与弱密钥','AWS IMDS 凭据链拿取')`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 2 {

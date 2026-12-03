@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chu0119/pojun/config"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -51,11 +52,14 @@ func TestApplySchemaRetriesOnlyDeadlocks(t *testing.T) {
 	}
 }
 
-// testDSN returns the configured DSN, skipping the test when neither the env var
-// nor a config file supplies one (DSN no longer has a built-in default).
+// testDSN returns the DSN of the dedicated TEST database (pojun_test), skipping
+// the test when neither the env var nor a config file supplies a base config.
+//
+// 关键：这里不能返回 DSN()——那指向服务本体正在用的库，跑测试会把测试任务、
+// 测试删除写进真实数据。config.TestDatabaseDSN 只换库名，主机/端口/凭据不变。
 func testDSN(t *testing.T) string {
 	t.Helper()
-	dsn, _, err := DSN()
+	dsn, err := config.TestDatabaseDSN()
 	if err != nil {
 		t.Skipf("no database config (%v) — skipping", err)
 	}

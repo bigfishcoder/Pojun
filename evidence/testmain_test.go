@@ -5,11 +5,14 @@ import (
 	"os"
 	"testing"
 
+	"github.com/chu0119/pojun/config"
 	"github.com/chu0119/pojun/db"
 )
 
 // Initialize an explicitly configured fresh database before taking the same
 // suite lock as db, agent and server. Hold it on one pinned connection.
+//
+// 连接的是测试库（pojun_test），不是服务本体在用的库。
 func TestMain(m *testing.M) {
 	if os.Getenv("POJUN_PG_DSN") == "" {
 		os.Exit(m.Run())
@@ -17,7 +20,11 @@ func TestMain(m *testing.M) {
 	os.Exit(runEvidenceSuite(m))
 }
 func runEvidenceSuite(m *testing.M) int {
-	pg, err := db.Open(os.Getenv("POJUN_PG_DSN"))
+	dsn, err := config.TestDatabaseDSN()
+	if err != nil {
+		panic(err)
+	}
+	pg, err := db.Open(dsn)
 	if err != nil {
 		panic(err)
 	}

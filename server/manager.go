@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"net"
@@ -30,6 +31,7 @@ import (
 	"github.com/chu0119/pojun/resource"
 	"github.com/chu0119/pojun/traffic"
 	"github.com/chu0119/pojun/vulnintel"
+	"github.com/jackc/pgx/v5"
 )
 
 // vulnSyncDisabled 由测试在 TestMain 中置位。测试进程不需要真实的情报同步与
@@ -731,6 +733,40 @@ func (m *Manager) SetCompactorProfileID(id int64) error {
 // Enrich returns the asset auto-completion engine (may be nil if init failed).
 func (m *Manager) Enrich() *enrich.Engine { return m.enrich }
 
+// inTestProcess 报告当前进程是否由 `go test` 驱动。
+//
+// `go test` 会注册 -test.* 这组 flag；普通 `go run` / 编译产物没有。用它而不是
+// 环境变量，是因为测试进程里不可能被外部环境变量「假装」成生产。
+func inTestProcess() bool {
+	return flag.Lookup("test.v") != nil
+}
+
+// resolveManagerDSN 决定 NewManager 连哪个库。
+//
+// 测试进程走 config.TestDatabaseDSN()（同一 PG 实例、库名换成 pojun_test），
+// 生产启动沿用 pgdb.DSN() 的原语义（env POJUN_PG_DSN > config.json > 报错）。
+// 这样 server 包里的 `NewManager` 一族测试不必各自记得换 DSN，也不会往服务
+// 本体的库里写任务、改配置。
+func resolveManagerDSN() (dsn, source string, err error) {
+	if inTestProcess() {
+		// 有些测试（如 oast_lifecycle_test）自己把已指向 pojun_test 的 DSN 写进
+		// 临时 config。此时 TestPostgresDSN 的「拒绝重复套测试库名」闸会把合法
+		// 调用判成错误。所以先看 config 里已经是测试库就直接用，免得双重套用。
+		if base, src, e := config.PostgresDSN(); e == nil {
+			if cfg, perr := pgx.ParseConfig(base); perr == nil && isTestDatabaseName(cfg.Database) {
+				return base, src + " (已是测试库，直接沿用)", nil
+			}
+		}
+		return config.TestPostgresDSN()
+	}
+	return pgdb.DSN()
+}
+
+// isTestDatabaseName 判断库名是不是测试库（pojun_test 或其派生库）。
+func isTestDatabaseName(name string) bool {
+	return name == config.TestDatabaseName || strings.HasPrefix(name, config.TestDatabaseName+"_")
+}
+
 // NewManager connects to PostgreSQL and, if proxyAddr is non-empty, starts the
 // traffic-recording proxy. PostgreSQL is required (it is the single data source).
 func NewManager(dir, proxyAddr string) (*Manager, error) {
@@ -746,7 +782,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	dsn, source, err := pgdb.DSN()
+	dsn, source, err := resolveManagerDSN()
 	if err != nil {
 		return nil, err
 	}

@@ -43,6 +43,10 @@ type Task struct {
 	TimeoutSeconds int        `json:"timeout_seconds"`        // 0=不限时
 	FirstRunAt     *time.Time `json:"first_run_at,omitempty"` // 首次真正开始运行的时刻(非 created_at);nil=尚未运行
 	DeadlineAt     *time.Time `json:"deadline_at,omitempty"`  // = first_run_at + timeout_seconds;nil=不限或未运行
+	// MaxRounds 是任务级规划轮数上限，覆盖全局 auto_finish_max_rounds：nil=沿用全局设置；
+	// 0=不限；>0=本任务上限。与墙钟上限 TimeoutSeconds 相互独立——长时间没有产出但仍在
+	// 推进的任务，可以只放宽轮数而保持时间预算。
+	MaxRounds *int `json:"max_rounds"`
 	// planner 心跳触发间隔(秒)：距上轮 plan 结束/任务开始满该值且期间无触发 → 触发一轮。
 	// 下限=默认=300(5min)，低于一律抬到 300(在 CreateTask 归一)。见 docs/planner-trigger-impl-plan.md
 	PlanHeartbeatSeconds int `json:"plan_heartbeat_seconds"`
@@ -86,6 +90,23 @@ func IsTerminal(status string) bool {
 // CreateTask creates an exploration + task in one transaction and returns the task.
 // timeoutSeconds is the task-level wall-clock budget (0 = 不限时); deadline_at is
 // stamped later at first real run (see engine), not here.
+// MaxTaskRoundsLimit 是单任务规划轮数上限的绝对上限，与全局 auto_finish_max_rounds
+// 的夹逼范围一致。
+const MaxTaskRoundsLimit = 500
+
+// NormalizeTaskMaxRounds 归一任务级规划轮数上限：nil/负数=沿用全局设置；超过绝对上限的
+// 夹到上限。HTTP 层对负数直接拒绝，这里的兜底只为防止库内写入越界值。
+func NormalizeTaskMaxRounds(v *int) *int {
+	if v == nil || *v < 0 {
+		return nil
+	}
+	n := *v
+	if n > MaxTaskRoundsLimit {
+		n = MaxTaskRoundsLimit
+	}
+	return &n
+}
+
 // MinPlanHeartbeatSeconds 是 planner 心跳间隔的下限 = 默认 = 10min。
 // 低于它(含缺省 0 / 负值 / 误配的小值)一律抬到 10min，防止把 planner 打爆。
 const MinPlanHeartbeatSeconds = 600
@@ -360,13 +381,18 @@ func insertTaskLLMProfiles(tx *sql.Tx, taskID int64, profileIDs []int64) error {
 
 const taskCols = `id, COALESCE(name,''), category_id,
 COALESCE((SELECT category.name FROM task_categories category WHERE category.id=tasks.category_id),''),
-description, goal, exploration_id, status, paused, queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(coverage_enabled,true), first_run_at, deadline_at, COALESCE(auth_config::text,'null'), COALESCE(autopilot,false), COALESCE(autopilot_extensions,0), COALESCE(peak_hold,false)`
+description, goal, exploration_id, status, paused, queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(coverage_enabled,true), first_run_at, deadline_at, COALESCE(auth_config::text,'null'), COALESCE(autopilot,false), COALESCE(autopilot_extensions,0), COALESCE(peak_hold,false), max_rounds`
 
 func scanTask(sc interface{ Scan(...any) error }) (*Task, error) {
 	var t Task
 	var authRaw string
-	if err := sc.Scan(&t.ID, &t.Name, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.CoverageEnabled, &t.FirstRunAt, &t.DeadlineAt, &authRaw, &t.Autopilot, &t.AutopilotExtensions, &t.PeakHold); err != nil {
+	var maxRounds sql.NullInt64
+	if err := sc.Scan(&t.ID, &t.Name, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.CoverageEnabled, &t.FirstRunAt, &t.DeadlineAt, &authRaw, &t.Autopilot, &t.AutopilotExtensions, &t.PeakHold, &maxRounds); err != nil {
 		return nil, err
+	}
+	if maxRounds.Valid {
+		v := int(maxRounds.Int64)
+		t.MaxRounds = &v
 	}
 	t.AuthConfig = ParseTaskAuth([]byte(authRaw))
 	t.Pinned = t.PinnedAt != nil

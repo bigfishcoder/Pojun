@@ -10,18 +10,56 @@ package server
 //   - 重启前把旧 timeout_seconds + 已完成轮次写入任务描述与探索图 fact，
 //     让 planner 知道这是同一任务的延续而不是新任务；
 //   - 残留 running 意图复位为 open（复用 Store.ResetRunningIntents）；
-//   - 写审计事件（activity），幂等（DB 原子守卫，重复点击无副作用）。
+//   - 写审计事件（activity），幂等（DB 原子守卫，重复点击无副作用）；
+//   - 可选顺带改上限：请求体带 timeout_seconds / max_rounds 时先落库再重启，
+//     避免「超时后想放宽预算必须新开任务」。
 //
 // 鉴权：与其它 /api 路由一致，整条 mux 在 s.requireAuth 之后挂载，无需单独包装。
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"time"
 
 	"github.com/chu0119/pojun/db"
 )
+
+// optionalInt 区分请求里「没给这个字段」与「显式给了 null」：前者表示沿用原值，
+// 后者表示清空（对规划轮数上限即改回沿用系统设置）。
+type optionalInt struct {
+	Provided bool
+	Value    *int
+}
+
+func (o *optionalInt) UnmarshalJSON(data []byte) error {
+	o.Provided = true
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		o.Value = nil
+		return nil
+	}
+	var v int
+	if err := json.Unmarshal(data, &v); err != nil {
+		return fmt.Errorf("必须是整数或 null: %w", err)
+	}
+	o.Value = &v
+	return nil
+}
+
+// describeTaskRounds 把任务级规划轮数上限渲染给活动流：nil=沿用系统设置，0=不限。
+func describeTaskRounds(maxRounds *int) string {
+	switch {
+	case maxRounds == nil:
+		return "沿用系统设置"
+	case *maxRounds == 0:
+		return "不限"
+	default:
+		return fmt.Sprintf("%d 轮", *maxRounds)
+	}
+}
 
 // timeoutBudgetLabel renders the task's wall-clock budget for humans.
 func timeoutBudgetLabel(seconds int) string {
@@ -65,6 +103,27 @@ func (s *Server) restartTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 可选：本次重启顺带改上限。空 body 等价于只重启、不改预算。
+	var req struct {
+		TimeoutSeconds *int        `json:"timeout_seconds"`
+		MaxRounds      optionalInt `json:"max_rounds"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decode(r, &req); err != nil {
+			writeErr(w, 400, "请求体无效："+err.Error())
+			return
+		}
+	}
+	// timeout_seconds 落在 INTEGER 列，超出 32 位会把整条 UPDATE 打挂。
+	if req.TimeoutSeconds != nil && (*req.TimeoutSeconds < 0 || int64(*req.TimeoutSeconds) > math.MaxInt32) {
+		writeErr(w, 400, "时间上限必须是不小于 0 的秒数（0=不限时）")
+		return
+	}
+	if v := req.MaxRounds.Value; req.MaxRounds.Provided && v != nil && (*v < 0 || *v > db.MaxTaskRoundsLimit) {
+		writeErr(w, 400, fmt.Sprintf("规划轮数上限必须在 0–%d 之间（0=不限）", db.MaxTaskRoundsLimit))
+		return
+	}
+
 	// 重启历史（写入描述/fact 的素材）要在复位前采集：ResetTaskProgress 会把
 	// 规划轮号归零，重启后就再也读不到旧值了。
 	rounds := int64(0)
@@ -76,6 +135,14 @@ func (s *Server) restartTask(w http.ResponseWriter, r *http.Request) {
 		facts, findings = 0, 0 // 统计失败不阻塞重启，历史记录降级为空
 	}
 	note := buildRestartNote(t, lifecycle.CompletedAt, rounds, facts, findings)
+
+	// 上限先落库并同步运行时句柄，再走重启；旧预算已经写进 note，不会被新值覆盖。
+	if req.TimeoutSeconds != nil || req.MaxRounds.Provided {
+		if _, err := s.m.SetTaskLimits(t.ID, req.TimeoutSeconds, req.MaxRounds.Value, req.MaxRounds.Provided); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
 
 	won, err := s.m.RestartTimeoutTask(t.ID, note)
 	if err != nil {
@@ -111,10 +178,11 @@ func (s *Server) restartTask(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[restart] task %s 重置进度失败: %v", t.ID, err)
 	}
 
-	// 审计事件（activity）：重启动作 + 幂等重置的意图数留痕。
+	// 审计事件（activity）：重启动作 + 幂等重置的意图数留痕。旧预算已写进任务描述与
+	// 重启 fact，这里只报当前生效的上限。
 	s.engine.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
-		Summary: fmt.Sprintf("任务已从超时状态重新启动：旧预算 %s、此前完成 %d 轮规划；残留 running 意图已重置 %d 条为待领，探索图谱与发现全部保留",
-			timeoutBudgetLabel(t.TimeoutSeconds), rounds, resetIntents)})
+		Summary: fmt.Sprintf("任务已从超时状态重新启动：此前完成 %d 轮规划；残留 running 意图已重置 %d 条为待领，探索图谱与发现全部保留。当前上限：时间 %s，规划轮数 %s",
+			rounds, resetIntents, timeoutBudgetLabel(t.TimeoutSeconds), describeTaskRounds(t.MaxRounds))})
 	log.Printf("[restart] task %s 从 timeout 重启（旧预算 %ds，已完成 %d 轮，重置 %d 条残留意图）",
 		t.ID, t.TimeoutSeconds, rounds, resetIntents)
 
@@ -133,5 +201,6 @@ func (s *Server) restartTask(w http.ResponseWriter, r *http.Request) {
 		"queued":          false,
 		"reset_intents":   resetIntents,
 		"timeout_seconds": t.TimeoutSeconds,
+		"max_rounds":      t.MaxRounds,
 	})
 }

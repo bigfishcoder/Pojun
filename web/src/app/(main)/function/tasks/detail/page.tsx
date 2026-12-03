@@ -23,6 +23,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Popover,
   PopoverContent,
@@ -216,6 +218,9 @@ function TaskDetailInner() {
   const [archiving, setArchiving] = React.useState(false);
   const [restarting, setRestarting] = React.useState(false);
   const [restartOpen, setRestartOpen] = React.useState(false);
+  // 重启时可选改上限：留空=沿用当前值，0=不限。
+  const [restartTimeoutMin, setRestartTimeoutMin] = React.useState("");
+  const [restartMaxRounds, setRestartMaxRounds] = React.useState("");
 
   React.useEffect(() => {
     api
@@ -357,8 +362,19 @@ function TaskDetailInner() {
   async function restartTask() {
     if (!task || restarting) return;
     setRestarting(true);
+    const limits: { timeout_seconds?: number; max_rounds?: number | null } = {};
+    const tm = restartTimeoutMin.trim();
+    if (tm !== "") {
+      const n = Number(tm);
+      if (Number.isFinite(n) && n >= 0) limits.timeout_seconds = Math.round(n * 60);
+    }
+    const mr = restartMaxRounds.trim();
+    if (mr !== "") {
+      const n = Number(mr);
+      if (Number.isFinite(n) && n >= 0) limits.max_rounds = Math.round(n);
+    }
     try {
-      const result = await api.restartTask(task.id);
+      const result = await api.restartTask(task.id, limits);
       toast.success(
         `任务已重新启动${result.reset_intents > 0 ? `，${result.reset_intents} 条残留意图已重置` : ""}`,
       );
@@ -453,6 +469,28 @@ function TaskDetailInner() {
                     历史将压缩到冷存储。归档完成后可在任务列表的“已归档”页还原。
                   </AlertDialogDescription>
                 </AlertDialogHeader>
+                <div className="grid gap-3 py-1">
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="task-restart-timeout">时间上限（分钟，留空沿用当前值，0 = 不限时）</Label>
+                    <Input
+                      id="task-restart-timeout"
+                      inputMode="numeric"
+                      placeholder={((task.timeout_seconds ?? 0) > 0 ? String(Math.round((task.timeout_seconds ?? 0) / 60)) : "0 = 不限时")}
+                      value={restartTimeoutMin}
+                      onChange={(event) => setRestartTimeoutMin(event.target.value)}
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="task-restart-rounds">规划轮数上限（留空沿用当前值，0 = 不限）</Label>
+                    <Input
+                      id="task-restart-rounds"
+                      inputMode="numeric"
+                      placeholder={task.max_rounds != null ? String(task.max_rounds) : "留空 = 沿用系统设置"}
+                      value={restartMaxRounds}
+                      onChange={(event) => setRestartMaxRounds(event.target.value)}
+                    />
+                  </div>
+                </div>
                 <AlertDialogFooter>
                   <AlertDialogCancel>取消</AlertDialogCancel>
                   <AlertDialogAction onClick={() => void archiveTask()}>确认归档</AlertDialogAction>

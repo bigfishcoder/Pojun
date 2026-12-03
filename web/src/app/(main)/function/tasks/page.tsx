@@ -727,9 +727,9 @@ export default function TasksPage() {
   // restartTask 是超时任务的「重新启动」：timeout → running 续跑，图谱/发现全部保留。
   // 重复点击由后端原子守卫兜底（非 timeout 状态返回 409），这里照常刷新列表回显。
   const restartTask = React.useCallback(
-    async (id: string) => {
+    async (id: string, limits?: { timeout_seconds?: number; max_rounds?: number | null }) => {
       try {
-        const result = await api.restartTask(id);
+        const result = await api.restartTask(id, limits);
         toast.success(
           `任务 #${id} 已重新启动${result.reset_intents > 0 ? `，${result.reset_intents} 条残留意图已重置` : ""}`,
         );
@@ -1651,15 +1651,35 @@ function TaskMobileCard({
 // TaskRestartAction 是超时任务的「重新启动」入口（issue #110）。仅 timeout 状态
 // 渲染（调用方已按状态挂载）。AlertDialog 二次确认：重启会把任务复位为 running
 // 继续探索，图谱/发现保留，但超时预算从头再算——值得让用户停一秒。
+// 两个上限输入留空 = 沿用当前值；填 0 = 不限（后端按 timeout_seconds=0 / max_rounds=0 处理）。
 function TaskRestartAction({
   task,
   onRestart,
 }: {
   task: Task;
-  onRestart: (id: string) => Promise<void>;
+  onRestart: (
+    id: string,
+    limits?: { timeout_seconds?: number; max_rounds?: number | null },
+  ) => Promise<void>;
 }) {
   const [open, setOpen] = React.useState(false);
   const [pending, setPending] = React.useState(false);
+  const [timeoutMin, setTimeoutMin] = React.useState("");
+  const [maxRounds, setMaxRounds] = React.useState("");
+  const limits = React.useMemo(() => {
+    const out: { timeout_seconds?: number; max_rounds?: number | null } = {};
+    const tm = timeoutMin.trim();
+    if (tm !== "") {
+      const n = Number(tm);
+      if (Number.isFinite(n) && n >= 0) out.timeout_seconds = Math.round(n * 60);
+    }
+    const mr = maxRounds.trim();
+    if (mr !== "") {
+      const n = Number(mr);
+      if (Number.isFinite(n) && n >= 0) out.max_rounds = Math.round(n);
+    }
+    return out;
+  }, [timeoutMin, maxRounds]);
   return (
     <AlertDialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
       <AlertDialogTrigger asChild>
@@ -1681,6 +1701,28 @@ function TaskRestartAction({
             事实、漏洞与资产全部保留，重启原因与旧的超时预算会记入任务描述。
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <div className="grid gap-3 py-1">
+          <div className="grid gap-1.5">
+            <Label htmlFor={`restart-timeout-${task.id}`}>时间上限（分钟，留空沿用当前值）</Label>
+            <Input
+              id={`restart-timeout-${task.id}`}
+              inputMode="numeric"
+              placeholder={((task.timeout_seconds ?? 0) > 0 ? String(Math.round((task.timeout_seconds ?? 0) / 60)) : "0 = 不限时")}
+              value={timeoutMin}
+              onChange={(event) => setTimeoutMin(event.target.value)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`restart-rounds-${task.id}`}>规划轮数上限（留空沿用当前值，0 = 不限）</Label>
+            <Input
+              id={`restart-rounds-${task.id}`}
+              inputMode="numeric"
+              placeholder={task.max_rounds != null ? String(task.max_rounds) : "留空 = 沿用系统设置"}
+              value={maxRounds}
+              onChange={(event) => setMaxRounds(event.target.value)}
+            />
+          </div>
+        </div>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>取消</AlertDialogCancel>
           <AlertDialogAction
@@ -1689,7 +1731,7 @@ function TaskRestartAction({
               event.preventDefault();
               setPending(true);
               try {
-                await onRestart(task.id);
+                await onRestart(task.id, limits);
                 setOpen(false);
               } finally {
                 setPending(false);

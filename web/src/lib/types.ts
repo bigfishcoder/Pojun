@@ -41,6 +41,8 @@ export interface Task {
   archive_blocked_by_task_id?: string; // live direct dependent that must be archived first
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
   coverage_enabled?: boolean; // 资产覆盖度功能开关(创建时定,默认开)；false=不计算/不展示覆盖度
+  timeout_seconds?: number; // 墙钟上限（秒）；0/缺省=不限时
+  max_rounds?: number | null; // 任务级规划轮数上限；null/缺省=沿用系统设置，0=不限
   // 任务级登录凭据（脱敏视图；未配置为省略）
   auth_config?: TaskAuthConfigView;
 }

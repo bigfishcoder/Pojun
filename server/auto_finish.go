@@ -133,7 +133,9 @@ func (e *Engine) recordAndEvaluateAutoFinish(t *Task, round int64, triggers []ag
 		return
 	}
 	cfg := autoFinishConfigFromPG(pg)
-	if !cfg.Enabled {
+	// 全局自动收尾关闭时，任务级轮数上限仍然生效——它是用户按任务立下的硬约定，
+	// 不随全局开关失效（见 evaluateAutoFinishForTask）。
+	if !cfg.Enabled && (t.MaxRounds == nil || *t.MaxRounds <= 0) {
 		return
 	}
 	facts, findings, err := pg.CountExplorationProgress(t.ExpID)
@@ -170,7 +172,7 @@ func (e *Engine) recordAndEvaluateAutoFinish(t *Task, round int64, triggers []ag
 		log.Printf("[auto-finish] task %s 读取 frontier 失败，暂不判定: %v", t.ID, err)
 		return
 	}
-	reason, detail, ok := evaluateAutoFinish(round, idle, active, coveragePct, cfg)
+	reason, detail, ok := evaluateAutoFinishForTask(round, idle, active, coveragePct, cfg, t.MaxRounds)
 	if !ok {
 		return
 	}

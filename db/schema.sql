@@ -652,6 +652,9 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS queued BOOLEAN NOT NULL DEFAULT false
 -- 给 agent 开放 add_task_scope/list_untested_assets;false=全部关闭(见 task_scope.go)。
 -- 存量任务默认 true 保持原行为;company 关联(task_scope kind=company)不受此开关影响。
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS coverage_enabled BOOLEAN NOT NULL DEFAULT true;
+-- 任务级规划轮数上限;补旧库。NULL(默认)=沿用全局 auto_finish_max_rounds;0=不限;>0=本任务上限。
+-- 与 timeout_seconds(墙钟上限)相互独立:长时间没有产出但仍在推进的任务,可以只放宽轮数而保持时间预算。
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS max_rounds INTEGER;
 -- queued_at makes admission FIFO reflect the actual enqueue order rather than the
 -- task creation order. queue_mode distinguishes first bootstrap from resuming an
 -- exploration that already owns goals/history.

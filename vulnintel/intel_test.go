@@ -1,11 +1,11 @@
-package vulnintel
+﻿package vulnintel
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
+	"github.com/chu0119/pojun/config"
 	"github.com/chu0119/pojun/db"
 )
 
@@ -13,8 +13,9 @@ import (
 // the suite skips (tables live in the shared idempotent schema).
 func testStore(t *testing.T) *Store {
 	t.Helper()
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	// 测试库而非服务本体库：避免测试写入污染真实数据。
+	dsn, derr := config.TestDatabaseDSN()
+	if derr != nil {
 		t.Skip("requires POJUN_PG_DSN")
 	}
 	pg, err := db.Open(dsn)

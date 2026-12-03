@@ -1,11 +1,11 @@
-package llmrec
+﻿package llmrec
 
 import (
 	"context"
 	"iter"
-	"os"
 	"testing"
 
+	"github.com/chu0119/pojun/config"
 	"github.com/chu0119/pojun/db"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
@@ -93,8 +93,9 @@ func (meteredStreamProvider) Stream(context.Context, llm.CompletionRequest) iter
 }
 
 func TestSideUsageRecordedOnceOnConsumerCancellation(t *testing.T) {
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	// 测试库而非服务本体库：避免测试写入污染真实数据。
+	dsn, derr := config.TestDatabaseDSN()
+	if derr != nil {
 		t.Skip("requires isolated POJUN_PG_DSN")
 	}
 	pg, err := db.Open(dsn)

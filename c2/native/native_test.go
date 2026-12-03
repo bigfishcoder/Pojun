@@ -1,4 +1,4 @@
-package native
+﻿package native
 
 import (
 	"bytes"
@@ -7,18 +7,19 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/chu0119/pojun/c2/protocol"
+	"github.com/chu0119/pojun/config"
 	"github.com/chu0119/pojun/db"
 )
 
 func c2TestDB(t *testing.T) *db.DB {
 	t.Helper()
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	// 测试库而非服务本体库：避免测试写入污染真实数据。
+	dsn, err := config.TestDatabaseDSN()
+	if err != nil {
 		t.Skip("POJUN_PG_DSN not set")
 	}
 	d, err := db.Open(dsn)

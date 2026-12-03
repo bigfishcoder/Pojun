@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chu0119/pojun/config"
 	"github.com/chu0119/pojun/db"
 )
 
@@ -72,8 +73,8 @@ func TestNormalizeKindPrivilege(t *testing.T) {
 
 // taskID=0 的 ToolSet 只能读全局条目；taskID<0 才是管理端全量。
 func TestGetTaskIsolation(t *testing.T) {
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	dsn, err := config.TestDatabaseDSN()
+	if err != nil {
 		t.Skip("POJUN_PG_DSN 未设置")
 	}
 	pg, err := db.Open(dsn)
@@ -107,8 +108,8 @@ func TestGetTaskIsolation(t *testing.T) {
 
 // ListByHost 要能按域名/IP 命中资产上登记的凭据，并保持任务隔离。
 func TestListByHost(t *testing.T) {
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	dsn, err := config.TestDatabaseDSN()
+	if err != nil {
 		t.Skip("POJUN_PG_DSN 未设置")
 	}
 	pg, err := db.Open(dsn)

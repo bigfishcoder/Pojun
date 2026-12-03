@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chu0119/pojun/config"
 	"github.com/chu0119/pojun/db"
 )
 
@@ -70,8 +71,9 @@ func TestCompareRuns(t *testing.T) {
 }
 
 func TestScoreTask(t *testing.T) {
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	// 测试库而非服务本体库：避免测试写入污染真实数据。
+	dsn, derr := config.TestDatabaseDSN()
+	if derr != nil {
 		t.Skip("POJUN_PG_DSN not set")
 	}
 	d, err := db.Open(dsn)
@@ -168,8 +170,8 @@ func TestBuiltinScenarios(t *testing.T) {
 // 暂停/运行中的任务可能闲置几十天；耗时不能直接和 max_minutes 比较，否则
 // 一次中间快照会被误判为“超时”。
 func TestScoreNonTerminalDurationNotComparable(t *testing.T) {
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	dsn, derr := config.TestDatabaseDSN()
+	if derr != nil {
 		t.Skip("POJUN_PG_DSN not set")
 	}
 	d, err := db.Open(dsn)

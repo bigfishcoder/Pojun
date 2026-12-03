@@ -1,4 +1,4 @@
-package server
+﻿package server
 
 // WebShell agent 工具面的验收测试：哨兵命中/未命中两条路径 + 分块读。
 // 用一个「真执行」的 mock 一句话马（php 型：POST c=<cmd>，回显 stdout），
@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chu0119/pojun/config"
 	"github.com/chu0119/pojun/agent"
 	"github.com/chu0119/pojun/db"
 	"github.com/chu0119/pojun/shellgen"
@@ -30,8 +31,8 @@ import (
 
 func wsTestServer(t *testing.T) (*Server, int64) {
 	t.Helper()
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	dsn, derr := config.TestDatabaseDSN()
+	if derr != nil {
 		t.Skip("POJUN_PG_DSN 未设置")
 	}
 	pg, err := db.Open(dsn)

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chu0119/pojun/config"
 	pgdb "github.com/chu0119/pojun/db"
 )
 
@@ -17,8 +18,9 @@ import (
 // 目标回连 → 回调落库 → 自动生成发现草稿（findings, status=pending）。
 // 无 PG 配置时 skip（与其它 db 依赖测试同策略）。
 func TestOASTLifecycleEndToEnd(t *testing.T) {
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	// 测试库而非服务本体库：下方把 dsn 写进临时 config，NewManager 会连它。
+	dsn, derr := config.TestDatabaseDSN()
+	if derr != nil {
 		t.Skip("POJUN_PG_DSN is not set; skipping OAST end-to-end test")
 	}
 

@@ -5,18 +5,18 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/chu0119/pojun/config"
 	"github.com/chu0119/pojun/db"
 	"github.com/chu0119/pojun/vault"
 )
 
 func TestWebshellCreateExecAudit(t *testing.T) {
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	dsn, derr := config.TestDatabaseDSN()
+	if derr != nil {
 		t.Skip("POJUN_PG_DSN 未设置")
 	}
 	pg, err := db.Open(dsn)
@@ -70,8 +70,8 @@ func TestWebshellCreateExecAudit(t *testing.T) {
 // v0.9.66：WebShell 目标用自签证书/IP 证书（无 IP SAN）时必须能执行。
 // 复现：通过 IP 访问的 HTTPS 目标返回 x509: doesn't contain any IP SANs。
 func TestWebshellExecSelfSignedTLS(t *testing.T) {
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	dsn, derr := config.TestDatabaseDSN()
+	if derr != nil {
 		t.Skip("POJUN_PG_DSN 未设置")
 	}
 	pg, err := db.Open(dsn)
@@ -120,8 +120,8 @@ func TestWebshellExecSelfSignedTLS(t *testing.T) {
 // 回归（本地靶场实测）：探活返回 HTTP 200 但响应里没有探活标记时 last_error 非空，
 // 必须算“失联”。旧实现只看 last_status，把 200 的假 shell 计成存活，台账统计虚高。
 func TestWebshellAliveRequiresProbeMarker(t *testing.T) {
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	dsn, derr := config.TestDatabaseDSN()
+	if derr != nil {
 		t.Skip("POJUN_PG_DSN 未设置")
 	}
 	pg, err := db.Open(dsn)
@@ -188,8 +188,8 @@ func TestWebshellAliveRequiresProbeMarker(t *testing.T) {
 // 回归（本地靶场实测）：GET 型 shell 的 {cmd} 只在 URL 上、body_template 为空，
 // 创建接口曾一律要求 body_template 含占位符，导致这类 shell 无法登记。
 func TestWebshellCreateGETURLTemplate(t *testing.T) {
-	dsn := os.Getenv("POJUN_PG_DSN")
-	if dsn == "" {
+	dsn, derr := config.TestDatabaseDSN()
+	if derr != nil {
 		t.Skip("POJUN_PG_DSN 未设置")
 	}
 	pg, err := db.Open(dsn)

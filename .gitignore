@@ -69,3 +69,10 @@ peers/
 .v2c/
 .video_agent/
 agent/http/untrusted/
+
+# Python 虚拟环境（本地安装依赖用，不进仓库）
+**/.venv/
+**/venv/
+
+# 第三方 MCP 项目（各自带 .git，本地克隆即可，不纳入本仓库）
+/mcp-servers/hexstrike-ai/

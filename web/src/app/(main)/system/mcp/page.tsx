@@ -119,8 +119,12 @@ const mcpPresets: MCPPreset[] = [
     description: "跨会话持久化的实体/关系记忆（本地 JSON）。",
     transport: "stdio",
     command: "npx",
-    args: "@modelcontextprotocol/server-memory",
-    requires: "需 node ≥ 18",
+    args: "-y @modelcontextprotocol/server-memory",
+    // 全局安装一次后不受 npx 冷启动/自解析影响；MEMORY_FILE_PATH 必须指到 node_modules
+    // 之外的绝对路径，否则清 npx 缓存会连知识图一起删掉。
+    requires:
+      "推荐先 `npm i -g @modelcontextprotocol/server-memory`，再把 command 改为全局 mcp-server-memory；env 里设 MEMORY_FILE_PATH=<绝对路径>/memory.jsonl",
+    env: "MEMORY_FILE_PATH=",
   },
   {
     name: "filesystem",

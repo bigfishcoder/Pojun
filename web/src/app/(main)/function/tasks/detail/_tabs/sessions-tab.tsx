@@ -701,6 +701,8 @@ export function SessionsTab({ taskId }: { taskId: string }) {
   // Refs backing SSE/loading without re-render churn.
   const snapshotRef = React.useRef(0); // task-level snapshot cursor → SSE since=
   const esRef = React.useRef<EventSource | null>(null);
+  // 断连去抖定时器：onerror 后延迟 4s 才标“重连中”，瞬时抖动不闪。
+  const sseDownTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeKeyRef = React.useRef(mainSessionKey(taskId, 0)); // current session key (for SSE dispatch/unread)
   const atBottomRef = React.useRef(true); // transcript pinned to bottom?
   const llmToastSeqRef = React.useRef<Set<number>>(new Set());
@@ -1043,8 +1045,24 @@ export function SessionsTab({ taskId }: { taskId: string }) {
           sseUrl(`/api/exploration/activity/stream?task=${encodeURIComponent(taskId)}&since=${snapshotRef.current}`),
         );
         esRef.current = es;
-        es.onopen = () => setSseLive(true);
-        es.onerror = () => setSseLive(false); // EventSource auto-reconnects; DB compensates the gap
+        // 去抖：EventSource 经反向代理/弱网时会瞬时 onerror 又立刻 onopen。若 onerror
+        // 立即置“重连中”，徽标会频繁闪烁，让人误以为任务停了（实际数据仍在推进）。
+        // 只有真的断开持续 ≥4s 才显示“重连中”；期间重连成功则保持“实时”。
+        const clearSseDown = () => {
+          if (sseDownTimerRef.current) {
+            clearTimeout(sseDownTimerRef.current);
+            sseDownTimerRef.current = null;
+          }
+        };
+        es.onopen = () => {
+          clearSseDown();
+          setSseLive(true);
+        };
+        es.onerror = () => {
+          // EventSource auto-reconnects; DB compensates the gap. 延迟标红以吸收瞬时抖动。
+          clearSseDown();
+          sseDownTimerRef.current = setTimeout(() => setSseLive(false), 4000);
+        };
         es.onmessage = (e) => {
           let a: Activity;
           try {
@@ -1112,6 +1130,10 @@ export function SessionsTab({ taskId }: { taskId: string }) {
 
     return () => {
       alive = false;
+      if (sseDownTimerRef.current) {
+        clearTimeout(sseDownTimerRef.current);
+        sseDownTimerRef.current = null;
+      }
       esRef.current?.close();
       esRef.current = null;
     };

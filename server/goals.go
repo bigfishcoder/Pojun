@@ -430,7 +430,35 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 	s.engine.BeginLLMCall(t.ID)
 	goalRuntime := s.agentsForTask(t).runtime
 	ctx = agent.WithProfilePrompt(ctx, s.profilePromptForTaskRole(t, "goals"))
+	// 拆解是一次可能持续数十秒～数分钟的串行 LLM 回合（抽约束→登记范围→拆目标），
+	// 非流式或模型长思考时两次工具调用之间没有任何事件，界面看起来「卡死」。
+	// 起一个心跳 goroutine，每 20s emit 一条折叠思考，刷新 SSE/前端 live 并让用户
+	// 看到「正在拆解…已 Xs」，拆解结束即停。emit 来自引擎、并发安全。
+	stopHeartbeat := make(chan struct{})
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		start := time.Now()
+		ticker := time.NewTicker(20 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopHeartbeat:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if emit != nil {
+					secs := int(time.Since(start).Seconds())
+					emit(db.Activity{Worker: "planner", Kind: "thinking",
+						Summary: fmt.Sprintf("目标拆解进行中…已 %ds（抽约束 → 登记范围 → 拆目标）", secs)})
+				}
+			}
+		}
+	}()
 	decomposed := agent.DecomposeGoalsWithProvider(ctx, goalRuntime, s.m.dir, t.Goal, t.Description, as, t.Store, taskID, goalRuntime.nonStreaming(), goalRuntime.maxTokens(), emit)
+	close(stopHeartbeat)
+	<-heartbeatDone
 	s.engine.EndLLMCall(t.ID)
 	for _, g := range decomposed {
 		if strings.TrimSpace(g.Text) != "" {

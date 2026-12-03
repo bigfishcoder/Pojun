@@ -185,6 +185,39 @@ function Composer({
     e.preventDefault();
     onSend();
   }
+  // onPaste：把剪贴板里的图片/文件当作附件上传。截图粘贴(items 里是 image/*)
+  // 没有文件名，按类型补一个 pasted-<时间戳>.<ext>；纯文本粘贴放行，照常进 textarea。
+  function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (!onPickFiles) return;
+    const dt = e.clipboardData;
+    if (!dt) return;
+    const files: File[] = [];
+    const stamp = Date.now();
+    if (dt.items && dt.items.length > 0) {
+      for (const item of Array.from(dt.items)) {
+        if (item.kind !== "file") continue;
+        const f = item.getAsFile();
+        if (!f) continue;
+        if (!f.name) {
+          const ext = (f.type.split("/")[1] || "png").replace("jpeg", "jpg");
+          // 同一毫秒粘贴多张截图会撞名；带上 files.length 索引保证唯一。
+          files.push(new File([f], `pasted-${stamp}-${files.length}.${ext}`, { type: f.type }));
+        } else {
+          files.push(f);
+        }
+      }
+    }
+    // 老浏览器只有 dt.files（images/文件），items 为空时兜底。
+    if (files.length === 0 && dt.files && dt.files.length > 0) {
+      files.push(...Array.from(dt.files));
+    }
+    if (files.length === 0) return; // 纯文本 → 放行
+    // 图文混合粘贴（如从 Word 复制带图段落）：文本照常插入，只额外上传图片，
+    // 不能 preventDefault 把用户想粘贴的文字一并吞掉。
+    const hasText = (dt.getData?.("text/plain") ?? "").length > 0;
+    if (!hasText) e.preventDefault(); // 纯图片/文件：拦下二进制，避免污染输入框
+    onPickFiles(files);
+  }
   return (
     <div className="border-t p-3">
       {atts.length > 0 && (
@@ -248,6 +281,7 @@ function Composer({
           disabled={disabled && !(running && allowBtw)}
           onValueChange={onChange}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
         />
         {running && allowBtw && isBtwCommand(value) && (
           <Button size="icon" onClick={onSend} aria-label="发送旁路问题" title="发送旁路问题">
@@ -710,7 +744,7 @@ function ChatView({
   // pickFiles uploads into this conversation's session dir (sessions/conv-<id>/
   // uploads/) and queues the returned metadata to send with the next message.
   async function pickFiles(files: File[]) {
-    if (files.length === 0) return;
+    if (files.length === 0 || uploading) return;
     setUploading(true);
     try {
       const r = await api.chatUpload("session", `conv-${conv.id}`, files);

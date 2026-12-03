@@ -70,6 +70,12 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 		if tkind != "" && tkind != kind {
 			flush()
 		}
+		// 防止相邻的 **A** 与 **B** 拼成 **A****B**：模型常在一次增量里连着输出
+		// 多段加粗小标题而不带换行，直接拼接会让 Markdown 加粗标记粘连、渲染成一长串。
+		// 仅在两段都以 * 起落时补一个空格，不改动其它拼接。
+		if s := tbuf.String(); strings.HasSuffix(s, "*") && strings.HasPrefix(text, "*") {
+			tbuf.WriteByte(' ')
+		}
 		tkind = kind
 		tbuf.WriteString(text)
 	}

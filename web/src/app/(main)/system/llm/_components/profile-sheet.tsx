@@ -166,7 +166,9 @@ export function ProfileSheet({
   // ── 独立提示词（本配置） ──
   const [prompt, setPrompt] = React.useState("");
   const [promptMode, setPromptMode] = React.useState("prepend");
-  const [promptApplyInherited, setPromptApplyInherited] = React.useState(false);
+  // 新建配置默认开启继承：用户填了独立提示词就是要它落到 Agent 上，
+  // 而任务链/全局选路必须显式打开该开关才会注入（见 effectiveProfilePrompt）。
+  const [promptApplyInherited, setPromptApplyInherited] = React.useState(true);
   const [promptOpen, setPromptOpen] = React.useState(false);
   const [boundAgents, setBoundAgents] = React.useState<string[]>([]);
   // 「影响面」是否已知：loading / error 时一律不能把它当成 0。
@@ -491,8 +493,12 @@ export function ProfileSheet({
 
   // ── 保存：落库（+激活）→ 连通分诊 → 真实推理；失败不阻止保存但讲人话 ──
   async function save(andActivate: boolean) {
-    if (!name.trim() || !model.trim()) {
-      toast.error("请填写名称与模型");
+    if (!name.trim()) {
+      toast.error("请填写名称");
+      return;
+    }
+    if (!model.trim()) {
+      toast.error("请选择模型");
       return;
     }
     if (promptTooLong) {
@@ -1372,7 +1378,6 @@ export function ProfileSheet({
                       </button>
                     </div>
                   )}
-                  {nameField}
                   {keyField}
                   {(presetId === "custom-relay" || !activePreset?.base_url) && baseUrlField}
                   {proxyField}
@@ -1381,6 +1386,7 @@ export function ProfileSheet({
 
               {step === 3 && (
                 <>
+                  {nameField}
                   {modelField}
                   {cwField}
                   {visionSection}
@@ -1425,10 +1431,6 @@ export function ProfileSheet({
                         return;
                       }
                       if (step === 2) {
-                        if (!name.trim()) {
-                          toast.error("先填写名称");
-                          return;
-                        }
                         if (!apiKey.trim() && !keyHint) {
                           toast.error("先粘贴 API Key（没有 Key 的配置无法调用）");
                           return;

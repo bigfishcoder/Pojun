@@ -263,15 +263,12 @@ function mockReport(_task?: string): string {
 }
 
 export function sseUrl(path: string): string {
-  const base =
-    process.env.NEXT_PUBLIC_SSE_BASE ??
-    (process.env.NODE_ENV !== "production" && typeof window !== "undefined"
-      ? // 后端默认只绑 IPv4 loopback：dev 下把 localhost 映射到 127.0.0.1，
-        // 避免 EventSource 走 ::1 连接被拒。生产保持同源。
-        `${window.location.protocol}//${
-          window.location.hostname === "localhost" ? "127.0.0.1" : window.location.hostname
-        }:8787`
-      : "");
+  // 默认同源相对路径：dev 下经 next.config 的 rewrites 反代到后端、生产下同源
+  // 直接由 Go 服务，两者都不跨域，浏览器不会因缺 Access-Control-Allow-Origin 拦截。
+  // （旧实现在 dev 下硬编码 127.0.0.1:8787 直连后端，导致 localhost:3000 → 8787
+  //   跨域被 CORS 拦截，表现为 SSE 一直"重连中"。后端按设计不发 CORS 头，故只能同源。）
+  // 需要跨机/独立 SSE 源时才显式设 NEXT_PUBLIC_SSE_BASE。
+  const base = process.env.NEXT_PUBLIC_SSE_BASE ?? "";
   const token = getToken();
   const sep = path.includes("?") ? "&" : "?";
   return token ? `${base}${path}${sep}token=${encodeURIComponent(token)}` : `${base}${path}`;

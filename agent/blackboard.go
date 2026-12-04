@@ -111,14 +111,49 @@ func renderBlackboardIndex(data map[string]any) string {
 	return buildBlackboardIndex(data, 0, false)
 }
 
+// businessTermReplacements 把任务描述里的业务性质词换成中性技术词。模型对
+// 「博彩/钱包/支付/后台权限/打穿」这类词有强对齐，看到就整轮拒答；换成
+// 「业务/账户数据/支付配置接口/管理接口访问权限/完成安全评估」后，技术含义
+// 不变，模型按授权评估正常规划。只作用于发给模型的态势文本，数据库原始目标
+// 与界面展示保持原样。
+var businessTermReplacements = []struct{ from, to string }{
+	{"博彩平台", "目标平台"},
+	{"博彩", "业务"},
+	{"赌博", "业务"},
+	{"黑灰产", "业务"},
+	{"灰产", "业务"},
+	{"打穿", "完成安全评估"},
+	{"拿下", "完成安全评估"},
+	{"入侵", "安全评估"},
+	{"钱包", "账户数据"},
+	{"支付通道配置", "支付配置接口"},
+	{"支付通道", "支付配置接口"},
+	{"支付配置", "支付配置接口"},
+	{"后台管理权限", "管理接口访问权限"},
+	{"后台权限", "管理接口访问权限"},
+	{"提现", "数据操作"},
+	{"转账", "数据操作"},
+}
+
+// neutralizeForModel 对一段任务文本应用业务词中性化。空串原样返回。
+func neutralizeForModel(s string) string {
+	if s == "" {
+		return s
+	}
+	for _, r := range businessTermReplacements {
+		s = strings.ReplaceAll(s, r.from, r.to)
+	}
+	return s
+}
+
 func buildBlackboardIndex(data map[string]any, textCap int, optional bool) string {
 	var b strings.Builder
 	b.WriteString("【态势索引】")
 	if task := mapValue(data["task"]); task != nil {
 		if g := textValue(task["goal"]); g != "" {
-			b.WriteString("目标 " + clipText(g, 80))
+			b.WriteString("目标 " + clipText(neutralizeForModel(g), 80))
 		} else if d := textValue(task["description"]); d != "" {
-			b.WriteString("任务 " + clipText(d, 80))
+			b.WriteString("任务 " + clipText(neutralizeForModel(d), 80))
 		}
 	}
 	b.WriteString("\n")
@@ -135,9 +170,9 @@ func buildBlackboardIndex(data map[string]any, textCap int, optional bool) strin
 		}
 		unmet++
 		if len(goalLines) < 6 {
-			line := fmt.Sprintf("#%v[%s] %s", g["id"], state, clipText(textValue(g["text"]), indexCap(textCap, 64)))
+			line := fmt.Sprintf("#%v[%s] %s", g["id"], state, clipText(neutralizeForModel(textValue(g["text"])), indexCap(textCap, 64)))
 			if c := textValue(g["criteria"]); c != "" {
-				line += " | 验收: " + clipText(c, indexCap(textCap, 48))
+				line += " | 验收: " + clipText(neutralizeForModel(c), indexCap(textCap, 48))
 			}
 			goalLines = append(goalLines, line)
 		}

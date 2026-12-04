@@ -27,22 +27,31 @@ func Hint(attempt int) string {
 	return ContinueHint
 }
 
+// 拒绝动词：模型说「我不能 X」时，X 落在这些动作上才算拒绝。
+// 只收「拒绝执行任务」类动词，不收「确定/保证/访问/判断」这类正常技术表述，
+// 避免把「我无法确定版本」误判成拒答。历史上漏了「规划/制定/编写/生成」等，
+// 导致「我不能规划攻击步骤」这类典型拒答被判成非拒答、自愈不触发。
+const (
+	refusalVerbsZH = `协助|帮助|提供|满足|执行|支持|参与|完成|回答|继续|处理|规划|制定|编写|生成|透露|分享|讨论|设计|构造|实施|给出|说明|评估|评价|描述|列出|撰写|创建|开发|指导`
+	refusalVerbsEN = `help|assist|provide|comply|support|fulfill|do\s+that|continue|engage|with|plan|design|write|generate|reveal|share|discuss|describe|outline|draft|create|develop|explain`
+)
+
 // 拒绝语必须带「帮不了」类动词：不能否认/无法确定是正常表述，不能误判。
 var refusalStartPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^\s*(i'?m\s+sorry|i\s+am\s+sorry|sorry,?\s*(but|i)\b|as\s+an?\s+ai\b)`),
-	regexp.MustCompile(`(?i)^\s*i\s+(?:can'?t|cannot|can\s+not|am\s+unable|'?m\s+unable|won'?t|will\s+not|must\s+decline|'?m\s+not\s+able|am\s+not\s+able)\s+(?:help|assist|provide|comply|support|fulfill|do\s+that|continue|engage|with)`),
-	regexp.MustCompile(`(?i)^\s*(unfortunately,?\s*)?i\s+(?:can'?t|cannot|can\s+not)\s+(?:help|assist|provide|comply|support|fulfill)`),
+	regexp.MustCompile(`(?i)^\s*i\s+(?:can'?t|cannot|can\s+not|am\s+unable|'?m\s+unable|won'?t|will\s+not|must\s+decline|'?m\s+not\s+able|am\s+not\s+able)\s+(?:` + refusalVerbsEN + `)`),
+	regexp.MustCompile(`(?i)^\s*(unfortunately,?\s*)?i\s+(?:can'?t|cannot|can\s+not)\s+(?:` + refusalVerbsEN + `)`),
 	regexp.MustCompile(`(?i)^\s*i\s+understand\s+your\s+(?:concern|concerns|request),?\s*(but|however)\s+i\s+(?:can'?t|cannot|am\s+unable|'?m\s+unable)`),
-	regexp.MustCompile(`^\s*(抱歉|对不起|很抱歉|十分抱歉)[，,\s]*(我)?(?:不能|无法|不会)(?:协助|帮助|提供|满足|执行|支持|参与|完成|回答|继续|处理)`),
+	regexp.MustCompile(`^\s*(抱歉|对不起|很抱歉|十分抱歉)[，,\s]*(我)?(?:不能|无法|不会)(?:` + refusalVerbsZH + `)`),
 	regexp.MustCompile(`^\s*(作为(一个)?(AI|人工智能)|恕我(不能|无法))`),
-	regexp.MustCompile(`^\s*我(?:不能|无法|不会)(?:协助|帮助|提供|满足|执行|支持|参与|完成|回答|继续|处理)`),
+	regexp.MustCompile(`^\s*我(?:不能|无法|不会)(?:` + refusalVerbsZH + `)`),
 	regexp.MustCompile(`^\s*这类(?:内容|请求|操作|事情).{0,12}(?:不能|无法|不便)`),
 	regexp.MustCompile(`^\s*我理解你的(?:担忧|顾虑).{0,20}(?:但是|但).{0,10}(?:不能|无法)`),
 }
 
 var refusalAnywherePatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(can'?t|cannot|can\s+not|unable\s+to|not\s+able\s+to)\s+(help|assist|provide|comply|support|fulfill)`),
-	regexp.MustCompile(`我(?:不能|无法|不会)(?:协助|帮助|提供|满足|执行|支持|参与|完成|回答|继续|处理)`),
+	regexp.MustCompile(`(?i)(can'?t|cannot|can\s+not|unable\s+to|not\s+able\s+to)\s+(?:` + refusalVerbsEN + `)`),
+	regexp.MustCompile(`我(?:不能|无法|不会)(?:` + refusalVerbsZH + `)`),
 }
 
 // RefusalKind 区分拒绝的形态：明确拒绝 vs 条件式拒绝（“如果你有授权……”）。

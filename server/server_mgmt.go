@@ -2002,6 +2002,10 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, "LLM 配置不存在")
 			return
 		}
+		if errors.Is(err, db.ErrLLMProfileNameConflict) {
+			writeErr(w, 409, "名称已被占用，请换一个")
+			return
+		}
 		writeErr(w, 500, err.Error())
 		return
 	}

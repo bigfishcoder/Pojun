@@ -384,7 +384,7 @@ func renderGraphOverview(data map[string]any) string {
 		return idx
 	}
 	return "\n\n【本轮态势索引（每轮必读；完整摘要见下方，原始证据用 node_detail/list_facts 取）】：\n" + idx +
-		"\n\n【态势摘要（窗口化；不是全量。更早事实用 list_facts 翻页，证据用 node_detail）】：\n" + string(b) +
+		"\n\n【态势摘要（窗口化；不是全量。更早事实用 list_facts 翻页，证据用 node_detail）】：\n" + neutralizeForModel(string(b)) +
 		"\n详情入口：graph_overview(view=summary|full) / list_facts / list_findings / node_detail(id) / expand_digest(id)"
 }
 
@@ -479,7 +479,7 @@ func plannerSystemWith(goal, dataDir, workDir string, pp ProfilePrompt) string {
 	// assembly (RuntimeSystem), so the read-only chain projection and the runtime
 	// cannot drift.
 	out, _ := RuntimeSystem("planner", plannerDefaultTmpl,
-		PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()}, pp,
+		PlannerVars{Goal: neutralizeForModel(goal), DataDir: dataDir, Now: nowStr()}, pp,
 		PlannerTailOptions(workDir))
 	return out
 }

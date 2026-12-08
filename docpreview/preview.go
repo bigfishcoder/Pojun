@@ -4,9 +4,11 @@
 package docpreview
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,6 +74,8 @@ func Generate(ctx context.Context, src, outDir string, maxPages int) (int, error
 		if err != nil {
 			return 0, err
 		}
+	} else if err := checkPDFMagic(src); err != nil {
+		return 0, err
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return 0, fmt.Errorf("创建预览目录：%w", err)
@@ -83,6 +87,37 @@ func Generate(ctx context.Context, src, outDir string, maxPages int) (int, error
 		}
 	}
 	return pdfToJPEGs(ctx, pdf, outDir, maxPages)
+}
+
+// checkPDFMagic 确认文件内容真的是 PDF。
+//
+// 扩展名是 .pdf 不代表内容是 PDF：worker 常把抓到的 PHP/HTML 源码直接存成
+// .pdf（实测 qa_i82.pdf 的内容是 <?php ...），Ghostscript 会吐一屏
+// "Syntax Error (2): Illegal character <3f> in hex string"——<3f>/<70>/<68>
+// 正是 "<?ph" 的字节。那串报错既看不懂，又白烧一次 Ghostscript 进程。
+// 提前按魔数拒绝，错误信息直接说清内容是什么。
+func checkPDFMagic(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("打开文件：%w", err)
+	}
+	defer f.Close()
+	head := make([]byte, 1024)
+	n, _ := io.ReadFull(f, head)
+	head = head[:n]
+	if bytes.Contains(head, []byte("%PDF-")) {
+		return nil
+	}
+	kind := "未知"
+	switch {
+	case bytes.Contains(head, []byte("<?php")):
+		kind = "PHP 源码"
+	case bytes.Contains(head, []byte("<html")), bytes.Contains(head, []byte("<!DOCTYPE")), bytes.Contains(head, []byte("<HTML")):
+		kind = "HTML"
+	case bytes.Contains(head, []byte("<?xml")):
+		kind = "XML"
+	}
+	return fmt.Errorf("扩展名是 .pdf 但内容不是 PDF（疑似 %s），跳过渲染", kind)
 }
 
 // officeToPDF 用 LibreOffice headless 转 PDF。隔离 UserInstallation，避免并发

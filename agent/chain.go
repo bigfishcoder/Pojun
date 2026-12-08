@@ -17,6 +17,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/chu0119/pojun/db"
 )
 
 // chainNext 返回某维度对应的下一跳维度与目标描述（空=不续跳）。
@@ -95,4 +97,93 @@ func trimForSummary(s string, max int) string {
 		return s
 	}
 	return string(r[:max]) + "…"
+}
+
+// ── finding 级联（A+B→C）──────────────────────────────────────────
+//
+// 单 finding 续跳只回答「这个洞下一步打什么」。高级黑帽真正值钱的动作是
+// **把两个已确认能力相乘**：越权进后台 + 已有上传点 = RCE；SSRF + 已有凭据 =
+// 内网管理面登录。这里把「新 finding 维度 × 已有原语类型 → 组合链」固化成
+// 确定性表，命中就额外派一条组合意图（priority 9，高于单 finding 续跳）。
+type findingComboRule struct {
+	dim     string // 新 finding 的维度
+	prim    string // 已有可用原语类型
+	nextDim string // 组合链的目标维度
+	goal    string // 组合链要做什么
+}
+
+var findingComboRules = []findingComboRule{
+	{dimAuthz, PrimUpload, dimRCE, "用越权/未授权会话进入后台，复用已有上传落点落 WebShell，验证 RCE"},
+	{dimAuthz, PrimCred, dimLateral, "用越权点 + 已有凭据横向到同簇管理面，扩大控制面"},
+	{dimSSRF, PrimCred, dimLateral, "用 SSRF 打内网服务，配合已有凭据登录内网管理面"},
+	{dimSSRF, PrimInternalNet, dimLateral, "用 SSRF 探测内网，结合已确认内网可达段打未授权组件"},
+	{dimInjection, PrimCred, dimCredReuse, "用注入点读库内凭据/配置，配合已有凭据横向"},
+	{dimInjection, PrimLFI, dimDataExport, "用注入点 + 文件读能力取源码/配置，转灰盒"},
+	{dimUpload, PrimLFI, dimRCE, "用上传落点 + 文件读能力读配置拿密钥，或写配置转 RCE"},
+	{dimUpload, PrimFoothold, dimLateral, "用上传落点 + 已有立足点巩固 WebShell 并横向"},
+	{dimRCE, PrimCred, dimLateral, "用命令执行收割凭据，配合已有凭据横向"},
+	{dimRCE, PrimInternalNet, dimLateral, "用命令执行 + 内网可达段做代理隧道横向"},
+	// LFI 的 finding 维度归 upload（dimensionInferRules 把「文件包含」归到 upload）。
+	{dimUpload, PrimUpload, dimRCE, "用文件读/上传落点写配置或落马，转 RCE"},
+	{dimDataExport, PrimCred, dimDataExport, "用取数能力 + 已有凭据扩大数据面"},
+	{dimPrivesc, PrimCred, dimLateral, "提权后配合已有凭据做域内横向"},
+}
+
+// dispatchComboIntent 检查「新 finding × 已有原语」能否拼成更强的链，命中就
+// 派一条组合意图。返回 (intentID, note)；未命中返回 (0, "")。
+func (t *ToolSet) dispatchComboIntent(dim, name, summary string, assetIDs []int64, findingNodeID int64) (int64, string) {
+	if t == nil || t.ts == nil || dim == "" {
+		return 0, ""
+	}
+	nodes, err := t.ts.ListByKind(db.KindPrimitive, 200)
+	if err != nil || len(nodes) == 0 {
+		return 0, ""
+	}
+	have := map[string]*db.Node{}
+	for _, n := range nodes {
+		if n.State == db.StatePrimitiveConsumed || n.State == db.StatePrimitiveInvalidated {
+			continue
+		}
+		pl := decodeNodePayload(n)
+		pt := NormalizePrimitiveType(textOf(pl["ptype"]))
+		if pt != "" && have[pt] == nil {
+			have[pt] = n
+		}
+	}
+	for _, r := range findingComboRules {
+		if r.dim != dim {
+			continue
+		}
+		pn := have[r.prim]
+		if pn == nil {
+			continue
+		}
+		label := strings.TrimSpace(name)
+		if label == "" {
+			label = trimForSummary(strings.TrimSpace(summary), 40)
+		}
+		sum := fmt.Sprintf("组合链：已确认「%s」+ 已有%s #%d → %s",
+			trimForSummary(label, 40), PrimitiveLabel(r.prim), pn.ID, r.goal)
+		it := intentItem{Summary: sum, Dimension: r.nextDim, Priority: 9}
+		for _, id := range assetIDs {
+			if raw, err := json.Marshal(id); err == nil {
+				it.AssetIDs = append(it.AssetIDs, raw)
+			}
+		}
+		if findingNodeID > 0 {
+			if raw, err := json.Marshal(findingNodeID); err == nil {
+				it.ParentIDs = append(it.ParentIDs, raw)
+			}
+		}
+		if raw, err := json.Marshal(pn.ID); err == nil {
+			it.ParentIDs = append(it.ParentIDs, raw)
+		}
+		id, err := t.addOneIntent(it)
+		if err != nil {
+			return 0, ""
+		}
+		return id, fmt.Sprintf("已自动派组合链意图 #%d（%s×%s）：把两个已确认能力拼成一条更强的链。",
+			id, DimensionLabel(dim), PrimitiveLabel(r.prim))
+	}
+	return 0, ""
 }

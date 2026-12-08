@@ -31,7 +31,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -297,19 +296,10 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 
 // resolveBash 选择可用的 bash。Windows 上 PATH 里常先命中 System32\bash.exe
 // （WSL 启动器，看不到 C:/ 本地路径），优先用 Git for Windows 的 bash。
+// 探测顺序与 EnvCapabilityNote 里对模型声明的那份一致（gitBashPath），
+// 避免「描述里说用 Git Bash、实际却起了别的」这种自相矛盾。
 func resolveBash() string {
-	if runtime.GOOS == "windows" {
-		for _, p := range []string{
-			`C:\Program Files\Git\bin\bash.exe`,
-			`C:\Program Files\Git\usr\bin\bash.exe`,
-			`C:\Program Files (x86)\Git\bin\bash.exe`,
-		} {
-			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				return p
-			}
-		}
-	}
-	if p, err := exec.LookPath("bash"); err == nil {
+	if p := gitBashPath(); p != "" {
 		return p
 	}
 	return "bash"

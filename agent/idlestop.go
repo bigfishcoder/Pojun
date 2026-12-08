@@ -398,11 +398,21 @@ func (s *idleStopper) totalLocked() int {
 	return s.writes().Total()
 }
 
-// markNudged 记录本次 nudge 时的 rounds 快照（调用方持有 idleStopHooks.mu）。
-func (s *idleStopper) markNudged() {
+// tryNudge 原子地「首次提示」：返回 true 表示本次是第一次（调用方应返回提示），
+// false 表示已经提示过（调用方走 prevent 分支）。
+//
+// 状态放在 stopper 而不是 hooks 上，是为了让 refreshLocked 在有写回时把它一起
+// 清零——否则一次 nudge 之后即使 worker 恢复产出、再次空转，也会跳过首次提示
+// 直接进 prevent（状态泄漏）。
+func (s *idleStopper) tryNudge() bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.nudged {
+		return false
+	}
+	s.nudged = true
 	s.nudgedRound = s.rounds
-	s.mu.Unlock()
+	return true
 }
 
 // advancedSinceNudge 判断 nudge 之后是否又推进过至少一轮工具执行。
@@ -461,10 +471,6 @@ type idleStopHooks struct {
 	cancel func(err error)
 	// onStop 被调用一次（带收场原因），用于落日志/落库。
 	onStop func(reason string)
-	// nudged 记录是否已经给过 blocking 提示（给过之后才允许 prevent）。
-	nudged bool
-	// mu 保护 nudged（Stop 可能被并发调用）。
-	mu sync.Mutex
 }
 
 // PreToolUse 是空转判据的**主挂点**：SDK 每次工具执行前都调它
@@ -495,14 +501,10 @@ func (h *idleStopHooks) PreToolUse(ctx context.Context, name string, input []byt
 	if !prevent {
 		return false, "", nil
 	}
-	h.mu.Lock()
-	alreadyNudged := h.nudged
-	h.nudged = true
-	h.mu.Unlock()
-	if !alreadyNudged {
+	if h.stop.tryNudge() {
 		// 第一次：拦住这次工具调用，提示模型写回并收手（它还有机会把成果落库）。
-		// 记录 nudge 时的 rounds 快照：同轮并发发出的其他 tool_use 必须落在提示档。
-		h.stop.markNudged()
+		// tryNudge 同时记录 nudge 时的 rounds 快照：同轮并发发出的其他 tool_use
+		// 必须落在提示档。
 		return true, idleStopMessage, nil
 	}
 	// 提示后仍无写回：再给 idleStopPreventRounds 轮机会；到点就取消 run context
@@ -557,12 +559,8 @@ func (h *idleStopHooks) Stop(ctx context.Context, messages []llm.Message) (bool,
 	if !prevent {
 		return false, nil, ""
 	}
-	h.mu.Lock()
-	alreadyNudged := h.nudged
-	h.nudged = true
 	rounds := h.stop.currentRounds()
-	h.mu.Unlock()
-	if !alreadyNudged {
+	if h.stop.tryNudge() {
 		// 第一次触发：给模型一次把已确认结果写回的机会。
 		return false, []string{idleStopMessage}, ""
 	}

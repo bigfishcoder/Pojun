@@ -26,9 +26,16 @@ func TestScannerAndCoverageTails(t *testing.T) {
 		}
 	}
 	p := plannerSystem("目标", "/tmp", "/tmp/run")
-	for _, want := range []string{"漏洞覆盖矩阵", "SQL 注入", "SSRF/回连", "文件上传", "弱口令", "ffuf/gobuster", "授权边界与复核优先"} {
+	// v5 作战层：边界阻断尾巴已换成「情报关联扩面原则」——锁住新锚点，
+	// 同时确认旧的"必须先双域复核"约束没有回流（那会把扩面链掐死）。
+	for _, want := range []string{"漏洞覆盖矩阵", "SQL 注入", "SSRF/回连", "文件上传", "弱口令", "ffuf/gobuster", "情报关联扩面原则"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("planner system prompt missing %q", want)
+		}
+	}
+	for _, banned := range []string{"授权边界与复核优先", "必须先复核"} {
+		if strings.Contains(p, banned) {
+			t.Errorf("planner 提示词不应再含 %q（v5 已改为种子扩面）", banned)
 		}
 	}
 }

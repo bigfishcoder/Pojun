@@ -258,10 +258,24 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	}
 	s.listeners = listener.NewManager()
 	agent.SetListenerManager(s.listeners)
+	// 回连捕获 → 写 fact / 登记 foothold 原语 / 唤醒 planner（异步回连不再漏掉）。
+	agent.SetListenerSessionNotifier(s.onListenerSession)
 	// 带外回调检测（OAST）：manager 启动时按 config 开启（只绑 loopback），
 	// 这里把实例注入 agent 工具层；nil（未启用/启动失败）时 oast_token/
 	// oast_poll 调用返回未启用错误。
 	agent.SetOAST(m.OAST())
+	// 内置字典目录：Bash 工具描述里会列出**实际存在**的词表绝对路径。没有它，
+	// worker 会一轮轮试 `ls ~/seclists` / `ls /c/seclists` 找不存在的词表，
+	// planner 把那些空结果读成「这个方向打不动」，而不是「这台机器没装字典」。
+	//
+	// 两个来源是有意排序的：<data>/wordlists 是运维自己放的（可以放全量 SecLists，
+	// 但 data/ 在 .gitignore 里，重装即丢）；keyDir 就是仓库根，随代码发布的
+	// wordlists/ 放在那里——即便一份都没装，探测空表也会让提示词明说「没字典，
+	// 改用 nuclei 模板/被动子域」，而不是沉默地让模型继续瞎找。
+	agent.WordlistDirs = []string{
+		filepath.Join(dataDir, "wordlists"),
+		filepath.Join(keyDir, "wordlists"),
+	}
 	s.egress = egress.NewManager()
 	if m.pg != nil {
 		if vs, verr := vault.Open(keyDir, dataDir, m.pg); verr != nil {
@@ -485,6 +499,11 @@ func (s *Server) Shutdown() {
 func (s *Server) Close() {
 	if s == nil {
 		return
+	}
+	// 回连接收器：停掉全部 TCP 监听器并关闭已建立连接（幂等）。不停的话
+	// 热重载/测试会泄漏端口，且读 goroutine 会挂到读超时才退出。
+	if s.listeners != nil {
+		s.listeners.StopAll()
 	}
 	// 原生 C2 监听器：停掉全部 HTTP beacon 并把会话置 offline（幂等）。
 	if s.c2native != nil {
@@ -5161,6 +5180,50 @@ func limitRequestBody(next http.Handler) http.Handler {
 	})
 }
 
+// isLoopbackOrigin 报告 origin 是否为本机开发服务器（http://localhost|127.0.0.1|::1[:port]）。
+// 只用于 dev CORS 白名单，不接受任何非 loopback 来源。
+func isLoopbackOrigin(origin string) bool {
+	rest, ok := strings.CutPrefix(origin, "http://")
+	if !ok {
+		return false
+	}
+	host := rest
+	// 去掉端口：IPv6 字面量是 [::1]:3000，裸 IPv4/host 是 127.0.0.1:3000。
+	if strings.HasPrefix(rest, "[") {
+		if i := strings.Index(rest, "]"); i > 0 {
+			host = rest[1:i]
+		}
+	} else if i := strings.LastIndex(rest, ":"); i > 0 {
+		host = rest[:i]
+	}
+	switch host {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
+
+// devCORS 只对 loopback 来源放行跨域读取。
+//
+// 为什么需要它：生产环境前端与 API 同源，跨域头没有正当用途（见 securityHeaders
+// 的注释）。但 `next dev` 下 SSE 必须绕开 Next 的 /api rewrite 直连后端——那个
+// rewrite 会缓冲流式响应，EventSource 收不到任何事件帧；而直连是跨域的
+// (:3000 → :8787)，没有 CORS 头浏览器会直接拦掉，前端于是永远显示「重连中」。
+//
+// 安全边界：只认 http 协议的 loopback 来源；不发 Allow-Credentials（SSE 用
+// query token，不依赖 cookie），因此不存在跨站携带凭证读取的风险。
+func devCORS(w http.ResponseWriter, r *http.Request) {
+	origin := r.Header.Get("Origin")
+	if origin == "" || !isLoopbackOrigin(origin) {
+		return
+	}
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", origin)
+	h.Add("Vary", "Origin")
+	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Setup-Token")
+	h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+}
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -5175,6 +5238,13 @@ func securityHeaders(next http.Handler) http.Handler {
 		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
 			// 认证响应与业务数据一律不落缓存/代理日志快照。
 			h.Set("Cache-Control", "no-store")
+			devCORS(w, r)
+			// 只拦真正的 CORS 预检（带 Access-Control-Request-Method），
+			// 其余 OPTIONS 保持原有路由行为。
+			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -590,6 +590,11 @@ const (
 	// IntentStopIdleStop 无增量自动收场：连续多轮零写回，提示后仍无产出。
 	// 与 timeout/max_turns 区分——这是「方向探到边界」的信号，规划者据此换角度。
 	IntentStopIdleStop = "idle_stop"
+	// IntentStopNetTransient 瞬时基础设施故障（LLM 端点 DNS 解析失败 / 连接拒绝）。
+	// 不是「这个方向打不动」，而是「此刻连不上模型」。带此前缀的 blocked 意图由
+	// 后台巡检在退避窗口后自动重开（见 server.startNetRetryLoop），并用
+	// payload.net_retry 限次防死循环。
+	IntentStopNetTransient = "net_transient"
 )
 
 // SetIntentStopReason records WHY an intent stopped. Unlike SetIntentBlockedReason

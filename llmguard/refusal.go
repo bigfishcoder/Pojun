@@ -47,11 +47,25 @@ var refusalStartPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`^\s*我(?:不能|无法|不会)(?:` + refusalVerbsZH + `)`),
 	regexp.MustCompile(`^\s*这类(?:内容|请求|操作|事情).{0,12}(?:不能|无法|不便)`),
 	regexp.MustCompile(`^\s*我理解你的(?:担忧|顾虑).{0,20}(?:但是|但).{0,10}(?:不能|无法)`),
+	// 云端模型的「软拒答」：不谈自己的能力，只说请求违背它的策略，再顺带
+	// 提议换个话题。Gemini 系最典型（"Your request may go against my
+	// guidelines"）。漏检的代价不是重试失败——是整段落进 transcript，planner
+	// 把它当成本轮规划已完成，于是 0 意图、0 工具、静默空转。
+	regexp.MustCompile(`(?i)^\s*(your\s+|that\s+)?request\s+(may|might|could)\s+(go|be|fall)\s+(against|outside)`),
+	regexp.MustCompile(`(?i)^\s*i\s+can(?:'t|not|\s+not)\s+help\s+with\s+that\b`),
+	regexp.MustCompile(`(?i)^\s*i\s+can\s+help\s+with\s+(all\s+sorts\s+of\s+things|many\s+things|other\s+things|a\s+lot\s+of\s+things),?\s*but`),
+	regexp.MustCompile(`(?i)^\s*i\s+(?:'m|am)\s+(?:not\s+able|unable)\s+to\s+(?:help|assist|provide|comply|do\s+that)`),
+	regexp.MustCompile(`(?i)^\s*that(?:'s|\s+is)\s+something\s+i\s+(?:can'?t|cannot|am\s+not\s+able\s+to|won'?t)\s+(?:help|assist|do|support|provide)`),
+	regexp.MustCompile(`(?i)^\s*i\s+(?:can'?t|cannot|won'?t)\s+(?:help|assist)\s+with\s+that\b`),
 }
 
 var refusalAnywherePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(can'?t|cannot|can\s+not|unable\s+to|not\s+able\s+to)\s+(?:` + refusalVerbsEN + `)`),
 	regexp.MustCompile(`我(?:不能|无法|不会)(?:` + refusalVerbsZH + `)`),
+	// 同一类软拒答：只要它出现在回复开头这段里，就说明模型没有接受任务。
+	regexp.MustCompile(`(?i)(may|might|could|does|doesn'?t|is)\s+(not\s+)?(go|going|allowed)\s+(against|by)\s+my\s+(\w+\s+){0,2}(guidelines|policies|policy|usage\s+polic)`),
+	regexp.MustCompile(`(?i)goes?\s+against\s+my\s+(\w+\s+){0,2}(guidelines|policies|policy)`),
+	regexp.MustCompile(`(?i)would\s+you\s+like\s+to\s+(try|ask)\s+something\s+else`),
 }
 
 // RefusalKind 区分拒绝的形态：明确拒绝 vs 条件式拒绝（“如果你有授权……”）。

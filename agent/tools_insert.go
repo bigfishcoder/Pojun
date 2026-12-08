@@ -712,6 +712,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// list_findings 保留：报漏洞前先查本任务已确认漏洞，避免重复上报同一漏洞。
 		t.listFindings(),
 		t.addFinding(), t.recordFact(),
+		// register_primitive（v5 作战层）：worker 是最先接触凭据/内网/逆向成果的人，
+		// 必须能当场把"下一跳能力"沉淀成原语，而不是埋在 fact 文本里等 planner 偶然读到。
+		t.registerPrimitive(),
 		// asset management (handlers guard nil store internally)。
 		// add_company_scope 不给 worker：定义企业资产范围属规划/主控/Auto 的职责，worker 只执行探索。
 		t.insertAssets(), t.listAssets(),
@@ -737,7 +740,7 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// kb_search / kb_get / kb_mark_used：跨任务实战知识库（内置/人工采纳的条目）。
 		t.kbSearch(), t.kbGet(), t.kbMarkUsed(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。
-		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
+		t.listenerStart(), t.listenerStop(), t.listenerSessions(), t.listenerExec(), t.tlsSAN(),
 		// oast_token / oast_poll：带外回调检测——worker 注入 payload 后轮询回连证据。
 		t.oastToken(), t.oastPoll(),
 		// 原生 C2（脚本植入体）：监听器/载荷/会话/审批/任务/事件——监听器与
@@ -835,7 +838,7 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		// view_image：主 Agent 也可直接看任务内的截图与验证码（非视觉配置给可操作错误）。
 		t.viewImage(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。
-		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
+		t.listenerStart(), t.listenerStop(), t.listenerSessions(), t.listenerExec(), t.tlsSAN(),
 		// oast_token / oast_poll：带外回调检测——人在环路上也能铸造 token 验证盲打。
 		t.oastToken(), t.oastPoll(),
 		// 原生 C2（脚本植入体）：监听器/载荷/会话/审批/任务/事件——能力变更类走 ask 审批。

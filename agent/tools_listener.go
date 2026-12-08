@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/chu0119/pojun/listener"
 
@@ -19,6 +21,21 @@ import (
 // 本机端口是平台能力边界变更）；查询会话是只读操作不走拦截。
 
 var listenerMgr *listener.Manager
+
+// listenerTask 记录「监听器名 → 所属任务 id」，供回连回调把会话事件送回正确的
+// 任务探索图。listener_start 在 worker/planner 里调用，两者都带 taskID。
+var (
+	listenerTaskMu sync.Mutex
+	listenerTask   = map[string]int64{}
+	// listenerSessionNotifier 由 server 注入：把「回连已建立」写进任务探索图并
+	// 唤醒 planner。nil = 只记录不通知（测试/未接线）。
+	listenerSessionNotifier func(taskID int64, name string, s listener.Session)
+)
+
+// SetListenerSessionNotifier wires the server-side handler for captured callbacks.
+func SetListenerSessionNotifier(fn func(taskID int64, name string, s listener.Session)) {
+	listenerSessionNotifier = fn
+}
 
 // ConnectBack 是给 agent 的回连参数（payload 的 LHOST/LPORT）。
 type ConnectBack struct {
@@ -45,7 +62,21 @@ func resolveConnectBack(port int) ConnectBack {
 }
 
 // SetListenerManager wires the process-wide callback-listener manager.
-func SetListenerManager(m *listener.Manager) { listenerMgr = m }
+func SetListenerManager(m *listener.Manager) {
+	listenerMgr = m
+	if m == nil {
+		return
+	}
+	// 回连捕获 → 查监听器所属任务 → 交给 server 写 fact/登记原语/唤醒 planner。
+	m.SetOnSession(func(name string, s listener.Session) {
+		listenerTaskMu.Lock()
+		taskID := listenerTask[name]
+		listenerTaskMu.Unlock()
+		if taskID > 0 && listenerSessionNotifier != nil {
+			listenerSessionNotifier(taskID, name, s)
+		}
+	})
+}
 
 func listenerUnavailable() (actool.Result, bool) {
 	if listenerMgr == nil {
@@ -76,6 +107,10 @@ func (t *ToolSet) listenerStart() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf("启动失败: " + err.Error()), nil
 			}
+			// 记录归属任务：回连回调据此把会话事件送回本任务的探索图。
+			listenerTaskMu.Lock()
+			listenerTask[l.Name] = t.taskID
+			listenerTaskMu.Unlock()
 			cb := resolveConnectBack(l.Port)
 			return jsonResult(map[string]any{
 				"name":         l.Name,
@@ -110,6 +145,9 @@ func (t *ToolSet) listenerStop() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
+			listenerTaskMu.Lock()
+			delete(listenerTask, strings.TrimSpace(a.Name))
+			listenerTaskMu.Unlock()
 			return jsonResult(map[string]any{
 				"stopped":  a.Name,
 				"sessions": sessions,
@@ -142,6 +180,73 @@ func (t *ToolSet) listenerSessions() actool.CoreTool {
 				"name":     a.Name,
 				"sessions": sessions,
 				"note":     "preview 是每个会话捕获的前 64KB；交互式接管用 Bash nc/socat 连本机端口",
+			})
+		},
+	)
+}
+
+// listenerExec 向捕获的会话发送命令并读取新增输出（反弹 shell 交互）。
+func (t *ToolSet) listenerExec() actool.CoreTool {
+	return writeTool(
+		"listener_exec",
+		"向回连接收器捕获的某个会话发送命令并读取新增输出（反弹 shell 交互）。先 listener_sessions 拿会话 id；本工具自动补换行、等待 wait_ms 后返回这段时间的新增输出。适合：反弹 shell 里跑 id/whoami/ip addr 等侦察命令。命令无回显时可能是非交互 shell，试 bash -i 或 python pty 升级。",
+		obj(map[string]any{
+			"name":       str("监听器名称"),
+			"session_id": str("会话 id（listener_sessions 返回的 id）"),
+			"command":    str("要执行的命令（自动补换行）"),
+			"wait_ms":    intp("等待输出的毫秒数，默认 2000，最大 10000"),
+		}, "name", "session_id", "command"),
+		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+			if r, un := listenerUnavailable(); un {
+				return r, nil
+			}
+			var a struct {
+				Name      string `json:"name"`
+				SessionID string `json:"session_id"`
+				Command   string `json:"command"`
+				WaitMS    int    `json:"wait_ms"`
+			}
+			_ = json.Unmarshal(in, &a)
+			name := strings.TrimSpace(a.Name)
+			sid := strings.TrimSpace(a.SessionID)
+			cmd := strings.TrimSpace(a.Command)
+			if cmd == "" {
+				return actool.Errorf("command 不能为空"), nil
+			}
+			wait := a.WaitMS
+			if wait <= 0 {
+				wait = 2000
+			}
+			if wait > 10000 {
+				wait = 10000
+			}
+			start, err := listenerMgr.OutputOffset(name, sid)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			if _, err := listenerMgr.Send(name, sid, []byte(cmd+"\n")); err != nil {
+				return actool.Errorf("发送失败: " + err.Error()), nil
+			}
+			deadline := time.Now().Add(time.Duration(wait) * time.Millisecond)
+			var out []byte
+			for time.Now().Before(deadline) {
+				time.Sleep(100 * time.Millisecond)
+				data, next, err := listenerMgr.ReadOutput(name, sid, start)
+				if err != nil {
+					break
+				}
+				if len(data) > 0 {
+					out = append(out, data...)
+					start = next
+				}
+			}
+			return jsonResult(map[string]any{
+				"name":       name,
+				"session_id": sid,
+				"command":    cmd,
+				"output":     string(out),
+				"bytes":      len(out),
+				"note":       "output 是发送命令后 wait_ms 内的新增输出；命令无回显时可能是非交互 shell（试 bash -i 或 python pty 升级）。",
 			})
 		},
 	)

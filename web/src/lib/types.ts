@@ -2360,7 +2360,7 @@ export interface HostTool {
   install?: string;
   kind: "apt" | "github" | "pip" | "script" | "manual";
   /** 攻击面分类，页面按它分组。 */
-  category: "network" | "dns" | "web" | "cred" | "code" | "pivot" | "oob" | "exploit" | "mobile" | "material" | "runtime" | "middleware" | "";
+  category: "network" | "dns" | "web" | "cred" | "code" | "pivot" | "oob" | "exploit" | "mobile" | "reverse" | "material" | "runtime" | "middleware" | "";
 }
 
 export type InstallSourcePreset = "" | "tencent" | "tuna";

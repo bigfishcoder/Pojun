@@ -2,13 +2,39 @@ package db
 
 // Exploration node kinds (exploration_nodes.kind).
 const (
-	KindBegin   = "begin"   // DEPRECATED: legacy task root; new tasks seed an origin fact (KindFact + StateOrigin) instead
-	KindGoal    = "goal"    // a task objective
-	KindIntent  = "intent"  // an exploration direction (planner-generated)
-	KindFact    = "fact"    // a worker's exploration result/conclusion (incl. negative results), tied to its intent
-	KindFinding = "finding" // a confirmed vulnerability (report_finding), distinct from a fact
-	KindHint    = "hint"
-	KindDigest  = "digest" // a compressed fold of cold intents/facts (cold-digest-spec §1); lossless — members kept, restorable by id
+	KindBegin      = "begin"   // DEPRECATED: legacy task root; new tasks seed an origin fact (KindFact + StateOrigin) instead
+	KindGoal       = "goal"    // a task objective
+	KindIntent     = "intent"  // an exploration direction (planner-generated)
+	KindFact       = "fact"    // a worker's exploration result/conclusion (incl. negative results), tied to its intent
+	KindFinding    = "finding" // a confirmed vulnerability (report_finding), distinct from a fact
+	KindHint       = "hint"
+	KindDigest     = "digest"      // a compressed fold of cold intents/facts (cold-digest-spec §1); lossless — members kept, restorable by id
+	KindAttackNode = "attack_node" // 攻击树节点：一条带 AND/OR 前置、tier 定价与 ROI 的作战假设
+	KindPrimitive  = "primitive"   // 能力原语：可组合进多跳杀链的弹药（凭据/Token/SSRF/LFI/逆向规范/OAST 回调…）
+)
+
+// 攻击树节点状态（kind='attack_node'）。语义：
+//
+//	proposed —— 已提出假设，尚未投入执行资源；
+//	active   —— 正在推进（至少一个 targets 意图在跑）；
+//	achieved —— 已用证据节点证明达成；
+//	failed   —— 假设被证伪（kill_criteria 命中），方向作废；
+//	parked   —— 缺前置条件（missing_prereq），等待某条情报解锁后重开；
+//	pruned   —— 主动剪枝（ROI 过低 / 被更高价值路径取代），不再投入。
+const (
+	StateAttackProposed = "proposed"
+	StateAttackActive   = "active"
+	StateAttackAchieved = "achieved"
+	StateAttackFailed   = "failed"
+	StateAttackParked   = "parked"
+	StateAttackPruned   = "pruned"
+)
+
+// 能力原语状态（kind='primitive'）。
+const (
+	StatePrimitiveAvailable   = "available"   // 可用、未被消费
+	StatePrimitiveConsumed    = "consumed"    // 已用于产出（例如凭据已登录成功并派生新意图）
+	StatePrimitiveInvalidated = "invalidated" // 已失效（凭据过期 / 入口关闭）
 )
 
 // Digest node states (kind='digest'). A digest is 'active' while it renders in
@@ -37,4 +63,9 @@ const (
 	RelYields      = "yields"
 	RelProves      = "proves"
 	RelCovers      = "covers" // digest --covers--> member (cold-digest-spec §1); source of truth for "which digest folds node X"
+	// 作战层边（v5）：
+	RelTargets    = "targets"    // attack_node --targets--> intent（该意图服务于这条攻击树假设）
+	RelEnables    = "enables"    // primitive --enables--> attack_node / attack_node --enables--> attack_node（解锁下一跳）
+	RelAmmunition = "ammunition" // fact/finding --ammunition--> primitive（这条素材构成了该原语）
+	RelRefutes    = "refutes"    // fact/intent --refutes--> attack_node（反证：这条攻击树假设被证伪）
 )

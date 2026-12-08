@@ -32,6 +32,15 @@ if errorlevel 1 exit /b 1
 call :ensure_env
 if errorlevel 1 exit /b 1
 
+rem Release 8787/8788 before starting. Ports published by Docker are held by
+rem Docker's own proxy processes; killing those would take Docker Desktop down,
+rem so the project containers are stopped first (that releases them safely).
+rem Anything else still holding the port is a leftover native backend
+rem (pojun.exe / go run) and gets stopped below.
+echo [Pojun] Releasing ports 8787/8788 from the previous run...
+%COMPOSE% stop >nul 2>&1
+call :free_ports
+
 echo [Pojun] Starting containers (first run may pull the image)...
 %COMPOSE% up -d
 if errorlevel 1 goto :compose_failed
@@ -96,6 +105,19 @@ echo.
 echo Requirements: Docker Desktop installed with the WSL2 backend.
 echo On first run .env.example is copied to .env with a random DB password.
 pause
+exit /b 0
+
+rem ---------------------------------------------------------------------------
+rem Stop whatever still holds 8787/8788 after `compose stop`, so a leftover native
+rem backend cannot make `up` fail with "ports are not available".
+rem
+rem Docker-managed listeners (com.docker.backend / wslrelay / docker-proxy /
+rem vpnkit) are skipped on purpose: they are Docker Desktop's own child processes
+rem and killing them takes the whole engine down. If those still hold the port
+rem after `compose stop`, the fix is restarting Docker Desktop, not a kill.
+rem ---------------------------------------------------------------------------
+:free_ports
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$skip='com.docker','docker','wslrelay','vpnkit','wslhost','docker-proxy'; foreach($p in 8787,8788){ $c=Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue; if($c){ foreach($x in $c){ $op=$x.OwningProcess; $pr=(Get-Process -Id $op -ErrorAction SilentlyContinue); $nm=if($pr){$pr.ProcessName}else{''}; $isDocker=$false; foreach($s in $skip){ if($nm -like ('*'+$s+'*')){ $isDocker=$true } }; if($isDocker){ Write-Host ('[Pojun] Port '+$p+' held by Docker process '+$nm+' (pid='+$op+') - skipped') } else { Write-Host ('[Pojun] Freeing port '+$p+' from '+$nm+' (pid='+$op+')'); Stop-Process -Id $op -Force -ErrorAction SilentlyContinue } } } }"
 exit /b 0
 
 rem ---------------------------------------------------------------------------

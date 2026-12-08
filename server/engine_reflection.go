@@ -67,9 +67,115 @@ func (e *Engine) recordIntentReflection(t *Task, intent *db.Node, state, stopRea
 		AssetIDs:        p.AssetIDs,
 		Payload:         intent.Payload,
 	}
+	// 法医级失败归因（v5）：把模糊的 blocked/exhausted 拆成七类根因，写进
+	// reflection.payload。Planner 下一轮从黑板「阻断」块直接读到「waf_block(403/cloudflare)」
+	// 与对应绕过菜单，而不是只看到一句"失败了"然后原样重派。
+	if forensic := forensicPayload(t, intent.ID, state, reason, wrote.Total()); forensic != nil {
+		merged := map[string]any{}
+		if len(intent.Payload) > 0 {
+			_ = json.Unmarshal(intent.Payload, &merged)
+		}
+		for k, v := range forensic {
+			merged[k] = v
+		}
+		if raw, err := json.Marshal(merged); err == nil {
+			r.Payload = raw
+		}
+	}
 	if err := t.Store.RecordIntentReflection(r); err != nil {
 		log.Printf("[reflection] task %s 意图 #%d 终态经验落库失败: %v", t.ID, intent.ID, err)
 	}
+}
+
+// forensicPayload 扫描终态意图的 activity，归类失败根因。
+// 只要这一轮没拿到实质产出（零写回，或非 done 终态）就做诊断——"done 但零写回"
+// 是被空转收场的最常见形态，同样需要根因，不能因为状态叫 done 就放过。
+func forensicPayload(t *Task, intentID int64, state, stopReason string, wroteBack int) map[string]any {
+	if intentID <= 0 {
+		return nil
+	}
+	if state == "done" && wroteBack > 0 {
+		return nil
+	}
+	acts, err := t.Store.ActivityTraceForTerminalIntent(intentID, 120)
+	if err != nil || len(acts) == 0 {
+		// 没有活动记录时，仅凭 stop_reason 归类一次（可能仍能识别超时/网络错误）。
+		if cls, sig := agent.ClassifyBlocker(agent.BlockerEvidence{ErrText: stopReason}); cls != "" {
+			return map[string]any{"blocker_class": cls, "blocker_signature": sig}
+		}
+		return nil
+	}
+	// 收集错误证据：优先 is_error 的调用，其次任意工具输出里的状态码。
+	var errText, body strings.Builder
+	var statuses []int
+	var tried []string
+	for i := len(acts) - 1; i >= 0 && len(tried) < 5; i-- {
+		a := acts[i]
+		if a.Tool != "" && len(tried) < 5 {
+			tried = append(tried, a.Tool)
+		}
+		text := a.Summary
+		if a.Detail != "" {
+			text += " " + a.Detail
+		}
+		if a.IsError {
+			errText.WriteString(text)
+			errText.WriteString(" ")
+		}
+		if s := extractHTTPStatus(text); s > 0 {
+			statuses = append(statuses, s)
+			if body.Len() < 800 {
+				body.WriteString(truncateUTF8Bytes(text, 400))
+				body.WriteString(" ")
+			}
+		}
+	}
+	// 取最后一次出现的状态码（最近的响应最能代表当前防线）。
+	status := 0
+	if len(statuses) > 0 {
+		status = statuses[len(statuses)-1]
+	}
+	cls, sig := agent.ClassifyBlocker(agent.BlockerEvidence{
+		Status:  status,
+		Body:    body.String(),
+		ErrText: errText.String() + " " + stopReason,
+	})
+	if cls == "" {
+		return nil
+	}
+	out := map[string]any{
+		"blocker_class":     cls,
+		"blocker_signature": sig,
+	}
+	if len(tried) > 0 {
+		out["tried_vectors"] = tried
+	}
+	return out
+}
+
+// extractHTTPStatus 从活动摘要里提取最后一个 4xx/5xx 状态码。
+func extractHTTPStatus(text string) int {
+	best := 0
+	for i := 0; i+2 < len(text); i++ {
+		c := text[i]
+		if c < '4' || c > '5' {
+			continue
+		}
+		if i > 0 {
+			prev := text[i-1]
+			if prev >= '0' && prev <= '9' {
+				continue
+			}
+		}
+		if text[i+1] < '0' || text[i+1] > '9' || text[i+2] < '0' || text[i+2] > '9' {
+			continue
+		}
+		code := int(c-'0')*100 + int(text[i+1]-'0')*10 + int(text[i+2]-'0')
+		if code >= 400 && code <= 599 {
+			best = code
+		}
+	}
+	return best
 }
 
 // buildReflectionLesson is pure and unit-tested.

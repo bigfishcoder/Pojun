@@ -96,6 +96,12 @@ const (
 	// CatMobile 移动端逆向（v0.6）：APK 解包/反编译/重打包/动态 Hook。
 	// 黑灰产分发常只给一个 APK/安装包，Web 之外的这一面必须能自己拆。
 	CatMobile   Category = "mobile"   // 移动端逆向（APK/Android）
+	// CatReverse 桌面二进制逆向（v0.8）：ELF/PE/Mach-O/固件/打包产物的静态拆解。
+	// 移动端 APK/IPA 的 Java/资源层走 CatMobile；本类负责原生二进制与桌面/服务端样本。
+	// 依据 skills/rea-binary-reversing 与 apk-reverse 的工具链映射：先 file/magic 定格式
+	// → checksec/readelf 扫加固面 → strings/objdump 取符号与导入 → radare2 反汇编
+	// → binwalk 拆固件 → yara 规则匹配 → gdb/strace 动态确认。
+	CatReverse  Category = "reverse"  // 二进制逆向（ELF/PE/Mach-O/固件）
 	CatMaterial Category = "material" // 字典、语料
 	CatRuntime  Category = "runtime"  // 脚本、证书、HTTP 等基础能力
 	// CatMiddleware 是中间件协议专项工具。
@@ -116,7 +122,7 @@ const (
 // 再打(Web/凭据)→ 深入(代码/利用)→ 辅助(隧道/外带/资料/通用)。
 var categoryOrder = []Category{
 	CatNetwork, CatDNS, CatWeb, CatCred, CatCode,
-	CatExploit, CatMobile, CatMiddleware, CatPivot, CatOOB, CatMaterial, CatRuntime,
+	CatExploit, CatMobile, CatReverse, CatMiddleware, CatPivot, CatOOB, CatMaterial, CatRuntime,
 }
 
 // CategoryLabel 分类的中文标签(页面展示)。
@@ -140,6 +146,8 @@ func CategoryLabel(c Category) string {
 		return "漏洞利用"
 	case CatMobile:
 		return "移动端逆向"
+	case CatReverse:
+		return "二进制逆向"
 	case CatMiddleware:
 		return "中间件协议"
 	case CatMaterial:
@@ -340,6 +348,33 @@ npm install -g wedecode@0.10.6
 `},
 	{Name: "frida", Bin: "frida", Purpose: "动态 Hook（SSL pinning/加密/风控绕过）", Kind: KindPip, Category: CatMobile, Pip: "frida-tools"},
 	{Name: "objection", Purpose: "Frida 封装：一键绕过 pinning/root 检测", Kind: KindPip, Category: CatMobile, Pip: "objection"},
+
+	// ── 二进制逆向（v0.8）：ELF/PE/Mach-O/固件/打包产物的静态拆解 ──
+	// 移动端 APK/IPA 的 Java/资源层走 CatMobile；本类负责原生二进制与桌面/服务端样本。
+	// 依据 skills/rea-binary-reversing 与 apk-reverse 的工具链映射：
+	// 先 file/magic 定格式 → checksec/readelf 扫加固面 → strings/objdump 取符号与导入
+	// → radare2 反汇编 → binwalk 拆固件 → yara 规则匹配 → gdb/strace 动态确认。
+	{Name: "binutils", Bin: "objdump", Purpose: "ELF/PE 反汇编与符号表（objdump/readelf/strings/nm/ar）", Kind: KindApt, Category: CatReverse, Apt: "binutils", Dnf: "binutils"},
+	{Name: "file", Purpose: "magic 字节识别文件真实格式（不靠后缀猜）", Kind: KindApt, Category: CatReverse, Apt: "file", Dnf: "file"},
+	{Name: "xxd", Purpose: "十六进制查看/编辑（手看 magic 与字节区间）", Kind: KindApt, Category: CatReverse, Apt: "xxd", Dnf: "vim-common"},
+	{Name: "binwalk", Purpose: "固件/容器分层解包（binwalk -e 递归提取）", Kind: KindApt, Category: CatReverse, Apt: "binwalk", Dnf: "binwalk"},
+	{Name: "radare2", Bin: "r2", Purpose: "反汇编/逆向框架（afl/axt/pdf 函数级分析）", Kind: KindApt, Category: CatReverse, Apt: "radare2", Dnf: "radare2"},
+	{Name: "checksec", Purpose: "二进制加固检查（PIE/NX/RELRO/canary）", Kind: KindScript, Category: CatReverse,
+		Script: `set -e
+if [ ! -x /opt/checksec/checksec ]; then
+  rm -rf /opt/checksec
+  git clone --depth 1 https://github.com/slimm609/checksec.sh /opt/checksec
+fi
+chmod +x /opt/checksec/checksec
+ln -sf /opt/checksec/checksec /usr/local/bin/checksec
+`},
+	{Name: "yara", Purpose: "规则匹配（样本家族/恶意特征识别）", Kind: KindApt, Category: CatReverse, Apt: "yara", Dnf: "yara"},
+	{Name: "upx", Purpose: "UPX 加壳/脱壳（upx -d 还原）", Kind: KindApt, Category: CatReverse, Apt: "upx-ucl", Dnf: "upx"},
+	{Name: "gdb", Purpose: "调试器（崩溃转储回放/断点/内存查看）", Kind: KindApt, Category: CatReverse, Apt: "gdb", Dnf: "gdb"},
+	{Name: "strace", Purpose: "系统调用跟踪（运行时行为确认）", Kind: KindApt, Category: CatReverse, Apt: "strace", Dnf: "strace"},
+	{Name: "ltrace", Purpose: "库调用跟踪（动态链接函数调用）", Kind: KindApt, Category: CatReverse, Apt: "ltrace", Dnf: "ltrace"},
+	{Name: "frida-dexdump", Purpose: "APK 脱壳（内存 dump DEX）", Kind: KindPip, Category: CatReverse, Pip: "frida-dexdump"},
+	{Name: "apkid", Purpose: "APK 查壳/加固识别（packer/anti-debug 指纹）", Kind: KindPip, Category: CatReverse, Pip: "apkid"},
 
 	{Name: "wafw00f", Purpose: "WAF 识别", Kind: KindPip, Category: CatWeb, Pip: "wafw00f"},
 	// impacket：SMB/NTLM/票据工具集(smbexec/wmiexec/secretsdump 等)。

@@ -695,10 +695,43 @@ func judgeActionLabel(action string) string {
 	}
 }
 
+// writeBackTools 是平台自己的写回/控制工具，不参与拦截规则匹配。
+//
+// 它们的 input 是描述性文本——证据说明、事实摘要、报告正文、意图描述——必然
+// 包含攻击术语、命令片段、payload 原文，因为那正是要记录的内容。让规则扫它们
+// 只会误拦留证：实测 save_evidence 的 note 写「滑块验证码程序化破解的完整实测
+// 记录」就被 deny 掉，worker 拿不到 artifact id，报告缺证。
+//
+// 这些工具本身不执行命令、不触达目标，拦它们没有安全收益。刻意**不含**
+// goal_met / listener_* / c2_* / save_script / poc_scaffold：前几类有专门的
+// tool_name 规则要研判，后两类会产出可执行物，仍需过规则。
+var writeBackTools = map[string]bool{
+	"save_evidence":         true,
+	"record_fact":           true,
+	"report_finding":        true,
+	"insert_assets":         true,
+	"add_intent":            true,
+	"set_goals":             true,
+	"prove_goal":            true,
+	"add_hint":              true,
+	"add_task_scope":        true,
+	"retire_intent":         true,
+	"steer_work":            true,
+	"kill_work":             true,
+	"manage_attack_tree":    true,
+	"register_primitive":    true,
+	"update_finding_report": true,
+	"bind_finding_traffic":  true,
+	"TodoWrite":             true,
+}
+
 // Match evaluates the rule list (priority DESC) against a tool call.
 // Returns (Decision, true) for the first matching enabled rule, or
 // (Decision{}, false) if no rule matches.
 func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
+	if writeBackTools[toolName] {
+		return Decision{}, false
+	}
 	rules, err := i.rules()
 	if err != nil || len(rules) == 0 {
 		return Decision{}, false

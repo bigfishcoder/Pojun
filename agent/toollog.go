@@ -69,7 +69,17 @@ func (h *toolLogHooks) PreToolUse(ctx context.Context, name string, input []byte
 	}
 	tag := ""
 	if block {
+		// 带上拦截原因：BLOCKED 可能来自拦截规则（deny/ask）也可能来自 planner 的
+		// steer 纠偏，两者处置完全不同。只写 BLOCKED 时，日志读者和模型都只能猜——
+		// 实测 worker 在 thinking 里反复推测「是 writeback hook 还是 planner 的
+		// correction」，白烧推理。原因截断到 90 字，避免把整段 steer 消息灌进日志。
 		tag = " BLOCKED"
+		if msg := strings.TrimSpace(message); msg != "" {
+			if r := []rune(msg); len(r) > 90 {
+				msg = string(r[:90]) + "…"
+			}
+			tag += "(" + strings.ReplaceAll(msg, "\n", " ") + ")"
+		}
 	}
 	log.Printf("%s → %s%s %s", h.prefix(ctx), name, tag, summarizeToolInput(name, input))
 	return block, message, updated

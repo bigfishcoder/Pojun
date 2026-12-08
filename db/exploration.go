@@ -319,6 +319,53 @@ ON CONFLICT (exploration_id, src_id, rel, dst_id) DO NOTHING`, s.expID, from, re
 	return err
 }
 
+// SetNodeStateAndReason 更新节点状态并同时写 blocked_reason（v5 作战层）。
+// 攻击树节点迁移到 failed/parked/pruned 时必须留下原因：failed 记 kill_criteria
+// 命中依据，parked 记 missing_prereq，pruned 记剪枝理由。原因不落库，模型下一轮
+// 唤醒就只剩一个裸状态，无法判断该不该重开。
+func (s *ExplorationStore) SetNodeStateAndReason(id int64, state, reason string) error {
+	var reasonArg any
+	if reason != "" {
+		reasonArg = reason
+	}
+	_, err := s.db.Exec(`UPDATE exploration_nodes
+SET state=$1, blocked_reason=$2, content_version=content_version+1
+WHERE id=$3 AND exploration_id=$4`, state, reasonArg, id, s.expID)
+	return err
+}
+
+// MergeNodePayload merges fields into any node's payload (jsonb ||), scoped to this
+// exploration. 与 MergeIntentPayload/MergeGoalPayload 的区别是不限定 kind——
+// 攻击树节点与原语节点都要反复合并（证据追加、ROI 重算、park 缺口更新）。
+func (s *ExplorationStore) MergeNodePayload(id int64, fields map[string]any) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	raw, _ := json.Marshal(fields)
+	_, err := s.db.Exec(`UPDATE exploration_nodes
+SET payload = COALESCE(payload,'{}'::jsonb) || $1::jsonb
+WHERE id=$2 AND exploration_id=$3`, string(raw), id, s.expID)
+	return err
+}
+
+// ListByKinds 返回本探索下命中任一 kind 的节点（新→旧，全量上限 limit）。
+// 作战态势每轮都要同时读 attack_node + primitive，逐 kind 查会把往返翻倍。
+func (s *ExplorationStore) ListByKinds(kinds []string, limit int) ([]*Node, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM exploration_nodes
+WHERE exploration_id=$1 AND kind = ANY($2) ORDER BY id DESC LIMIT $3`, s.expID, kinds, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanNodes(rows)
+}
+
 // SetNodeState updates any node's state (never deletes). content_version bumps
 // so a folded member's state flip invalidates its digest's cached body (§5.3).
 func (s *ExplorationStore) SetNodeState(id int64, state string) error {
@@ -364,6 +411,20 @@ func (s *ExplorationStore) MergeIntentPayload(id int64, fields map[string]any) e
 SET payload = COALESCE(payload,'{}'::jsonb) || $1::jsonb
 WHERE id=$2 AND exploration_id=$3 AND kind='intent'`, string(raw), id, s.expID)
 	return err
+}
+
+// BumpIntentNetRetry 原子递增意图 payload 里的 net_retry 计数并返回新值。
+//
+// 用于「瞬时基础设施故障」的限次重试：engine 在落 blocked 前调用，超过上限就
+// 不再打 net_transient 标记，让意图停在普通 blocked，避免 LLM 端点长期不可用时
+// 无限重试烧 token。用 SQL 原子递增而不是先读后写，避免并发下计数丢失。
+func (s *ExplorationStore) BumpIntentNetRetry(id int64) (int, error) {
+	var n int
+	err := s.db.QueryRow(`UPDATE exploration_nodes
+SET payload = COALESCE(payload,'{}'::jsonb) || jsonb_build_object('net_retry', COALESCE((payload->>'net_retry')::int,0)+1)
+WHERE id=$1 AND exploration_id=$2 AND kind='intent'
+RETURNING COALESCE((payload->>'net_retry')::int,0)`, id, s.expID).Scan(&n)
+	return n, err
 }
 
 // UpdateGoalPayload rewrites a goal node's payload text (and optional vulnclass);

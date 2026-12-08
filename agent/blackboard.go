@@ -23,7 +23,10 @@ import (
 // 最后只留 id——但绝不把整类信息折叠成一句摘要或删掉条目。
 const (
 	// blackboardIndexBudgetBytes 是 Index 层的硬预算（UTF-8 字节，中文约 3 字节/字）。
-	blackboardIndexBudgetBytes = 3000
+	// v5 作战层在此预算内新增两段：「P0 跳板/阻断/阶梯」永不裁剪，「P1 画像/攻击树/
+	// 弹药/原语链/拓扑/证伪」在预算宽松时展开。预算从 3000 抬到 4200 正是为它们
+	// 让位——作战态势缺失导致的错误派单，比多几百字节上下文贵得多。
+	blackboardIndexBudgetBytes = 4200
 	// blackboardSummaryBudgetBytes 是 Summary 层的目标预算。超过就按固定顺序降级，
 	// 保证 planner 每轮注入的态势有上界，而不是随任务规模线性膨胀。
 	blackboardSummaryBudgetBytes = 12000
@@ -158,7 +161,18 @@ func buildBlackboardIndex(data map[string]any, textCap int, optional bool) strin
 	}
 	b.WriteString("\n")
 
-	// 目标：未达成优先，全部列出 id/状态/文本。目标数量通常很小。
+	// 作战态势（v5）：P0 段（跳板/阻断/阶梯）无条件置顶——它直接回答
+	// 「我手里有什么、卡在哪、这条链该不该继续」。P1 段（画像/攻击树/弹药/
+	// 原语链/拓扑/证伪）在预算允许时展开。两段都由 graphOverviewData 预先
+	// 渲染好，这里只做拼接，不重复计算。
+	if p0 := textValue(data["war_p0"]); p0 != "" {
+		b.WriteString(p0)
+	}
+	if optional {
+		if p1 := textValue(data["war_p1"]); p1 != "" {
+			b.WriteString(p1)
+		}
+	}
 	goals := sliceMaps(data["goals"])
 	unmet, met := 0, 0
 	var goalLines []string

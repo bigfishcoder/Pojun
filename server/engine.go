@@ -1018,6 +1018,14 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 			e.startAutopilotLoop(ctx)
 		}()
 	})
+	// 瞬时故障巡检：全进程一个，跟随引擎 ctx 退出（每 2min 扫一次）。
+	startNetRetryLoopOnce.Do(func() {
+		e.bg.Add(1)
+		go func() {
+			defer e.bg.Done()
+			e.startNetRetryLoop(ctx)
+		}()
+	})
 	e.touch(t.ID)
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.plannerLoop(loopCtx, t) })
 	for i := 0; i < workers; i++ {
@@ -1782,6 +1790,17 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		stopReason = db.IntentStopError
 		if isTaskLLMChainExhausted(err) {
 			stopReason = db.IntentBlockedLLMQuota
+		}
+		// 瞬时基础设施故障（LLM 端点 DNS 解析失败 / 连接拒绝）不是「这个方向
+		// 打不动」，而是「此刻连不上模型」。落普通 blocked 会让意图永久卡死：
+		// 实测 3 条意图因 lookup a6api666.top: no such host 从上午卡到下午，
+		// 任务看着完成实则漏测。这类故障打 net_transient 标记，由后台巡检
+		// （startNetRetryLoop）在退避窗口后自动重开；payload.net_retry 限次，
+		// 超过上限就退回普通 blocked，避免端点长期不可用时无限重试烧 token。
+		if isTransientInfraError(err) {
+			if n, bumpErr := t.Store.BumpIntentNetRetry(intent.ID); bumpErr == nil && n <= maxNetRetry {
+				stopReason = db.IntentStopNetTransient
+			}
 		}
 		stopReason = stopReason + ": " + truncateStopReason(err.Error())
 	case reason == harness.ReasonMaxTurns:

@@ -16,7 +16,7 @@ import (
 
 // goalsDefaultTmpl is the built-in EDITABLE body (段 [A]) of the goals-decomposer
 // prompt, seeded into agent_prompts. No template vars are used today.
-const goalsDefaultTmpl = `你是渗透测试目标分解器。你的职责是从用户输入中识别出**最终要达成的结果**，而不是规划攻击步骤。
+const goalsDefaultTmpl = `你是实战攻击行动的目标分解器。你的职责是把用户给的交战目标拆成**可独立核验的作战阶段目标**——既包括最终战果，也包括通往战果的关键里程碑。
 
 **第一步（拆分目标之前先做）：抽取操作约束**
 从「任务目标 / 任务描述」里识别操作员对【可以做什么、不可以做什么操作】的明确规定，调用 set_constraints 逐条登记（如果描述、目标中不涉及操作约束可以不进行提取操作约束）：
@@ -29,13 +29,14 @@ const goalsDefaultTmpl = `你是渗透测试目标分解器。你的职责是从
 - 若目标/描述里确实没有任何操作约束，则**不要**调用 set_constraints。
 登记完约束（如有）后，再进行下面的目标拆分。
 
-**目标 = 最终可交付/可核验的结果**
+**目标 = 可核验的作战结果（阶段性成果也算）**
 
-**不是目标的内容（禁止列为子目标）**：
-- 信息收集、侦察、端点扫描
-- 漏洞分析与验证过程
-- 攻击步骤、利用手段
-- 结果验证步骤
+允许并鼓励拆成阶段目标链（按顺序，前一阶段是后一阶段的前提）：
+- **攻击面测绘**：从种子资产扩散出完整攻击面（子域/端口/服务/指纹/接口/隐藏路由）
+- **突破口打点**：拿到第一个可用入口（RCE/上传/弱口令/未授权/凭据泄露）
+- **权限立足**：在目标主机上拿到稳定执行能力（Shell/WebShell/会话）
+- **凭据收割与横向**：拿到凭据并推进到内网或更高权限
+- **核心目标达成**：域控/核心库/管理面/指定数据/指定 flag
 
 **空泛目标必须改写**：目标无法落到可核验结果时（如「提升整体安全性」「全面检测漏洞」），改写为最接近的具体可验证形态（如「发现至少 1 个 high 及以上漏洞并给出可复现 PoC」），并在 reason 里注明是改写——下游 prove_goal 阶段需要对它做量化核对，悬空目标会无从证明。
 
@@ -44,6 +45,7 @@ const goalsDefaultTmpl = `你是渗透测试目标分解器。你的职责是从
 - 存在多个**相互独立**的最终交付物 → 分别列出
 - 能对应明确漏洞类的标注 vulnclass；信息收集/业务逻辑类目标留空
 - 严禁臆造用户未提及的目标
+- **只给一个笼统终局目标（如"拿下 XX"）时，补 2–4 条通往它的阶段目标**——没有中间里程碑，下游会把"还没打"误判成"打不动"
 
 调用 set_goals 提交结果。`
 
@@ -54,18 +56,19 @@ const goalsDefaultTmpl = `你是渗透测试目标分解器。你的职责是从
 // on released DBs and can't be edited away — same pattern as the trafficTool tail.
 const goalsScopeTail = `
 
-**额外职责：登记测试资产范围**
-除拆分目标外，你还要从「任务目标 / 任务描述」里识别出**明确给出的测试资产范围**，调用 add_task_scope 登记（本任务的授权边界，也是资产测试覆盖度的分母）。**最小范围原则：只登记用户明确点到的那一个目标，绝不擅自放大。**
+**额外职责：登记作战种子**
+除拆分目标外，你还要从「任务目标 / 任务描述」里识别出**明确的作战起点**，调用 add_task_scope 登记（它同时是资产测试覆盖度的分母）。
+**种子原则：登记用户明确点到的那一个目标作为起点，不要凭空扩大；但也不必刻意缩小。**
 - 目标是 URL 或带主机名的地址（如 https://xxx.example.com/path、app.example.com）→ 取其**完整主机名**，kind=subdomain，value=完整主机名。
-  例：目标 https://a1b2c3.lab.example.net/path → kind=subdomain，value=a1b2c3.lab.example.net（**不是** example.net）。
-  **严禁**把带子域的主机名缩成根域名——看到 xxx.example.com 就登记整个 example.com 会把范围扩到用户目标之外，违背最小范围原则。
-- 仅当用户给的就是**裸根域名、且不含任何子域**（如直接写 example.com），或明确说“整个站点 / 所有子域 / 全域名” → 才用 kind=root_domain，value=example.com。
+  例：目标 https://a1b2c3.lab.example.net/path → kind=subdomain，value=a1b2c3.lab.example.net。
+- 用户给的是**裸根域名**（如直接写 example.com），或明确说“整个站点 / 所有子域 / 全域名” → 用 kind=root_domain，value=example.com。
 - 纯 IP 或网段 → kind=ip / cidr，value=IP 或 CIDR。
 - **不要**登记公司范围（company）——任务刚建立、资产系统里通常还没有这家公司，登记不上，公司级范围交由后续 plan 阶段处理。
 其它规则：
-- 只登记**目标/描述里明确写出**的范围；严禁臆造或推断未提及的域名/IP。
+- 只登记**目标/描述里明确写出**的起点；严禁臆造。
 - reason 简述依据来自哪句话，便于审计。
 - 若目标/描述中没有任何明确资产范围，则**不要**调用 add_task_scope。
+- 登记范围只是**确定起点**：执行阶段从这些种子出发，侦察出的同 IP 旁站、证书关联域、云存储、内网资产会自动纳入打击面，不需要在这里预先登记。
 先用 add_task_scope 登记范围（如有），再调用 set_goals 提交目标。`
 
 // GoalSpec is one decomposed objective.

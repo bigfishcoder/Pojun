@@ -707,6 +707,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			}
 		}
 	}
+	// 原语池（v5.1）：让执行者也看到「手里有什么、能拼什么」，而不是只能等
+	// planner 派单。只查一次原语节点，渲染成极短一段。
+	sysBody += workerWarBlock(ts)
 	// 记忆：目标资产上已登记的事实摘要。worker 拿到它能避免重复探测同一资产，
 	// 也能站在已有结论上继续推进（此前它只看得到资产本身，看不到别人测出了什么）。
 	if b := priorFactsBlock(ts, ids, 8); b != "" {
@@ -856,6 +859,47 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	return reason, tsx.Writes(), err
 }
 
+// workerWarBlock 给 worker 注入一个精简的「手里已有的原语 + 可组合链」块。
+//
+// worker 的启动态势（workerOverviewData）刻意不含 planner 级 war 块（省重建
+// 开销），但执行者看不到原语池就无法主动复用/组合——它只能等 planner 派单。
+// 这里只查一次原语节点，渲染成极短的一段（≤4 条 + 1 条组合建议），成本可控。
+func workerWarBlock(ts *db.ExplorationStore) string {
+	if ts == nil {
+		return ""
+	}
+	nodes, err := ts.ListByKinds([]string{db.KindPrimitive}, 200)
+	if err != nil || len(nodes) == 0 {
+		return ""
+	}
+	have := map[string]bool{}
+	var lines []string
+	for _, n := range nodes {
+		if n.State == db.StatePrimitiveConsumed || n.State == db.StatePrimitiveInvalidated {
+			continue
+		}
+		pl := decodeNodePayload(n)
+		pt := NormalizePrimitiveType(textOf(pl["ptype"]))
+		if pt == "" {
+			continue
+		}
+		have[pt] = true
+		if len(lines) < 4 {
+			lines = append(lines, fmt.Sprintf("#%d %s:%s", n.ID, PrimitiveLabel(pt), clipText(textOf(pl["summary"]), 24)))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n【手里已有的原语（只读；别重复采集，能复用就复用）】：\n")
+	b.WriteString(strings.Join(lines, " | "))
+	if combos := SynthesizeCombos(have); len(combos) > 0 {
+		b.WriteString("\n可组合链: " + clipText(combos[0], 80))
+	}
+	return b.String()
+}
+
 // priorFactsBlock 汇总本意图目标资产上已登记的事实（最近 limit 条），作为工作记忆
 // 注入 worker 上下文。只取 fact（探索结论）；intent 是别人的派单、finding 有专用
 // 查询工具，都不在这里重复。
@@ -918,7 +962,7 @@ const sqlmapGuidance = `
   POST：` + "`sqlmap -u 'https://target/api/login' --data 'user=1*&pass=x' --batch --flush-session --level=2 --risk=1`" + `
   带登录：追加 ` + "`--cookie 'SESSION=...'`" + `（凭据来自任务配置）。
 - 拿到结果后把**实际跑通的完整命令**（含真实 URL/参数/附加头，不要写成模板）原样写进 evidence，并附上关键输出特征（Parameter / Type / DBMS / Payload 片段）。这是报告「复测命令」小节的来源。
-- 只读边界：默认只用注入探测与数据读取（--dump 限定表/列，先 --count/--schema）；不要用 --os-shell / --sql-shell / --file-write / --os-pwn 等写操作，除非任务明确要求且审批通过。
+- 打穿优先：确认注入后不要停在 --dump。按顺序推进——先 --dbs/--tables/--dump 取数据，再评估 --file-read 读配置与源码、--file-write/--os-shell 拿命令执行（sqlmap 的写能力就是战果，拿到就落 WebShell 并登记台账）。只有目标明确禁止写操作时才止步于读。
 - sqlmap 跑不通（网络/代理/被拦）时，用等价的手工 payload 复现并写明 sqlmap 尝试过与失败原因；**禁止编造 sqlmap 输出**。`
 
 // SetScopeFlags（v0.4.63）：授权边界守卫与跨任务去重开关。

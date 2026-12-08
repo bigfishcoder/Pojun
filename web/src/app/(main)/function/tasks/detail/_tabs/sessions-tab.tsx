@@ -2031,18 +2031,34 @@ export function SessionsTab({ taskId }: { taskId: string }) {
             {(() => {
               const dm = active.role === "worker" ? sessionMeta.get(active.id) : undefined;
               if (!dm?.deleted) return null;
+              // Two very different things land in the same deleted state: the
+              // planner retiring a direction (convergence — the premise is
+              // already covered, or it duplicates another intent) and a human
+              // deleting it from the UI. Labelling both "deleted by the user"
+              // makes a healthy self-correction look like operator interference,
+              // so split them on the reason prefix the backend writes.
+              const byPlanner = dm.deleteReason.startsWith("planner 退役");
+              const reason = byPlanner
+                ? dm.deleteReason.replace(/^planner 退役：?\s*/, "")
+                : dm.deleteReason;
               return (
                 <div className="flex items-start gap-2 border-destructive/30 border-b bg-destructive/5 px-4 py-2.5 text-xs">
                   <Trash2Icon className="mt-0.5 size-3.5 shrink-0 text-destructive" />
                   <div className="min-w-0">
-                    <span className="font-medium text-destructive">此意图已被用户删除</span>
-                    <span className="text-muted-foreground">
-                      （已停止执行，规划者已收到通知；意图与产出保留，可在下方查看历史）
+                    <span className="font-medium text-destructive">
+                      {byPlanner ? "此意图已被规划者退役" : "此意图已被用户删除"}
                     </span>
-                    {dm.deleteReason && (
+                    <span className="text-muted-foreground">
+                      {byPlanner
+                        ? "（planner 主动收敛：前提已被其他事实覆盖、或与其他意图重复，属正常调度而非故障；意图与产出保留，可在下方查看历史）"
+                        : "（已停止执行，规划者已收到通知；意图与产出保留，可在下方查看历史）"}
+                    </span>
+                    {reason && (
                       <p className="mt-1 break-words text-foreground">
-                        <span className="text-muted-foreground">删除原因：</span>
-                        {dm.deleteReason}
+                        <span className="text-muted-foreground">
+                          {byPlanner ? "退役理由：" : "删除原因："}
+                        </span>
+                        {reason}
                       </p>
                     )}
                   </div>

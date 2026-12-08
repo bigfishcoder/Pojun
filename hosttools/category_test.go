@@ -9,6 +9,7 @@ func TestEveryToolHasCategory(t *testing.T) {
 		CatNetwork: true, CatWeb: true, CatDNS: true, CatCred: true,
 		CatCode: true, CatPivot: true, CatOOB: true, CatExploit: true,
 		CatMaterial: true, CatRuntime: true, CatMiddleware: true, CatMobile: true,
+		CatReverse: true,
 	}
 	for _, tool := range catalog {
 		if tool.Category == "" {
@@ -34,6 +35,7 @@ func TestCategoryOrderCoversAll(t *testing.T) {
 	for _, c := range []Category{
 		CatNetwork, CatWeb, CatDNS, CatCred, CatCode,
 		CatPivot, CatOOB, CatExploit, CatMaterial, CatRuntime, CatMiddleware,
+		CatMobile, CatReverse,
 	} {
 		if !seen[c] {
 			t.Errorf("分类 %q 没进 categoryOrder，页面会漏显示", c)

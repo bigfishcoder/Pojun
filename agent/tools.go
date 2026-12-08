@@ -845,6 +845,16 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 			}
 		}
 	}
+	// 作战态势（v5）：攻击树/原语/法医归因/时间阶梯/证伪账本/技术栈画像/信任拓扑。
+	// 全部是确定性计算，不花 LLM 调用；模型醒来第一屏就看到"手里有什么、卡在哪、
+	// 下一步能拼什么链"。P0（跳板/阻断/阶梯）与 P1（画像/树/弹药/链/拓扑/证伪）
+	// 分开渲染，供黑板按预算分级展开。
+	if t.ts != nil {
+		if ws := t.buildWarSituation(); ws.hasContent() {
+			out["war_p0"] = ws.renderP0(56)
+			out["war_p1"] = ws.renderP1(56)
+		}
+	}
 	return out
 }
 
@@ -1417,6 +1427,28 @@ type intentItem struct {
 	SuccessCriteria string `json:"success_criteria"`
 	// RequiresIntents 是严格串行链的先决意图 id（平台开关关闭时仅作记录）。
 	RequiresIntents []json.RawMessage `json:"requires_intents"`
+	// ── 作战层字段（v5）────────────────────────────────────────
+	// AttackNodeID 绑定这条意图服务的攻击树节点（attack_node）。绑定后：
+	// 意图产出会回流到该节点，节点也能在黑板里看到"谁在替我推进"。
+	AttackNodeID int64 `json:"attack_node_id"`
+	// KillCriteria 止损线：出现什么信号立刻撤出（写清判据，不是"感觉不对"）。
+	KillCriteria string `json:"kill_criteria"`
+	// Role 指示 Worker 侧重：recon/reverse/exploit/bypass/postex/collection。
+	Role string `json:"role"`
+	// Tier 是本次打击面的定价分层（crown/core/outer），参与 priority 折算。
+	Tier string `json:"tier"`
+	// Opsec 是噪声等级：low-noise/evasive/loud。
+	Opsec string `json:"opsec"`
+	// BypassVector 声明本次与既往失败"本质不同的绕过维度"。同一资产同一维度
+	// 已被证伪时，必须给出它才能重派——否则就是换个说法的原样重试。
+	BypassVector string `json:"bypass_vector"`
+	// NewEvidenceID 声明解锁本次重派的新证据节点 id（fact/finding/primitive）。
+	NewEvidenceID int64 `json:"new_evidence_id"`
+	// 四维因子（0-10）：给了就让服务端按 ROI×Tier 折算 priority，别手填。
+	Impact      float64 `json:"impact"`
+	Probability float64 `json:"probability"`
+	Cost        float64 `json:"cost"`
+	Risk        float64 `json:"risk"`
 }
 
 // addOneIntent 创建一条意图节点并连上游血缘，返回 id。
@@ -1462,8 +1494,53 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 		}
 	}
 	priority := it.Priority
+	tier := NormalizeTier(it.Tier)
+	// ROI 自动定权：只要给了任一四维因子，就按 ROI×Tier 折算覆盖手填 priority。
+	// 模型习惯性把所有意图写成 priority=5，这正是平庸调度的病根。
+	if it.Impact > 0 || it.Probability > 0 || it.Cost > 0 || it.Risk > 0 {
+		roi := IntentROI(it.Impact, it.Probability, it.Cost, it.Risk)
+		priority = EffectivePriority(roi, tier)
+	}
 	if priority == 0 {
 		priority = 5
+	}
+	// ── 作战层硬闸门（v5）────────────────────────────────────
+	role := strings.ToLower(strings.TrimSpace(it.Role))
+	hypothesisRaw := strings.TrimSpace(it.Hypothesis)
+	killCriteria := strings.TrimSpace(it.KillCriteria)
+	attackNodeID := it.AttackNodeID
+
+	// 闸门 1（防空洞废单）：打击/后渗透类意图必须带假设与止损线。
+	// 侦察/逆向类豁免——开局测绘与 JS 还原本来就不需要"假设"，只需要覆盖面。
+	// 只认显式给的 hypothesis：不拿 summary 顶替（summary 复读由上面的粒度闸门管，
+	// 混在一起会把"summary 本身就是一句假设"的合法意图误杀）。
+	if (role == "exploit" || role == "bypass" || role == "postex" || role == "collection") && attackNodeID == 0 {
+		if hypothesisRaw == "" {
+			return 0, fmt.Errorf("role=%s 的意图必须给 hypothesis：说明「依据哪条事实、推测什么、期望拿到什么」。"+
+				"或者把它 bind 到一条 attack_node（attack_node_id），让假设由攻击树节点承载", role)
+		}
+		if killCriteria == "" {
+			return 0, fmt.Errorf("role=%s 的意图必须给 kill_criteria：写清出现什么信号立刻放弃（如「连续 3 次 403 或超时即撤」）。"+
+				"没有止损线的方向会无限烧步数", role)
+		}
+	}
+	// 闸门 2（证伪拦截）：同资产同维度刚被证伪过，没有新绕过向量或新证据就打回。
+	if dimension := strings.TrimSpace(it.Dimension); dimension != "" {
+		if blocked, hint := t.refutedRecently(pidList(it.AssetIDs), dimension, it.BypassVector, it.NewEvidenceID); blocked {
+			return 0, fmt.Errorf("该资产在维度 %q 上刚刚被证伪（%s），本次既没有 bypass_vector（本质不同的绕过维度）"+
+				"也没有 new_evidence_id（解锁重派的新证据），属于换个说法的原样重试。请二选一："+
+				"①换本质不同的攻击面/身份/入口并在 bypass_vector 写明；②先补一条新证据再重开", dimension, hint)
+		}
+	}
+	// attack_node 绑定校验：必须存在且是攻击树节点。
+	if attackNodeID > 0 {
+		an, err := t.ts.GetNode(attackNodeID)
+		if err != nil || an == nil {
+			return 0, fmt.Errorf("attack_node_id %d 不存在于本任务", attackNodeID)
+		}
+		if an.Kind != db.KindAttackNode {
+			return 0, fmt.Errorf("attack_node_id %d 是 %q 节点，不是 attack_node", attackNodeID, an.Kind)
+		}
 	}
 	// 接续校验 + 代数计算。
 	//
@@ -1535,6 +1612,36 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if sc := strings.TrimSpace(it.SuccessCriteria); sc != "" {
 		payload["success_criteria"] = sc
 	}
+	// 作战层字段：假设/止损线/角色/分层/噪声/绕过维度/新证据/攻击树绑定。
+	// 这些字段是 Worker 执行纪律与 Planner 下轮推理的共同依据，必须落库。
+	if killCriteria != "" {
+		payload["kill_criteria"] = killCriteria
+	}
+	if attackNodeID > 0 {
+		payload["attack_node_id"] = attackNodeID
+	}
+	if role != "" {
+		payload["role"] = role
+	}
+	if tierExplicit := strings.TrimSpace(it.Tier); tierExplicit != "" {
+		payload["tier"] = tier
+	}
+	if o := strings.ToLower(strings.TrimSpace(it.Opsec)); o != "" {
+		payload["opsec"] = o
+	}
+	if bv := strings.TrimSpace(it.BypassVector); bv != "" {
+		payload["bypass_vector"] = bv
+	}
+	if it.NewEvidenceID > 0 {
+		payload["new_evidence_id"] = it.NewEvidenceID
+	}
+	if it.Impact > 0 || it.Probability > 0 || it.Cost > 0 || it.Risk > 0 {
+		payload["impact"] = it.Impact
+		payload["probability"] = it.Probability
+		payload["cost"] = it.Cost
+		payload["risk"] = it.Risk
+		payload["roi"] = IntentROI(it.Impact, it.Probability, it.Cost, it.Risk)
+	}
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
 	}
@@ -1555,6 +1662,13 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	id, err := t.ts.AddIntent(payload, priority, anchors, "planner")
 	if err != nil {
 		return 0, err
+	}
+	// 攻击树绑定：attack_node --targets--> intent；节点还在 proposed 就顺手推成 active。
+	if attackNodeID > 0 {
+		_ = t.ts.Link(attackNodeID, db.RelTargets, id)
+		if an, _ := t.ts.GetNode(attackNodeID); an != nil && an.State == db.StateAttackProposed {
+			_ = t.ts.SetNodeStateAndReason(attackNodeID, db.StateAttackActive, "")
+		}
 	}
 	// upstream lineage: link each (validated) fact/finding parent → this intent, so
 	// "multiple facts combine into one new intent" is expressible.
@@ -1621,20 +1735,66 @@ func (t *ToolSet) intentRoundAddCap() (capN, active, threshold int) {
 	return
 }
 
+// intentFieldProps 是 add_intent 单条意图的完整字段表。顶层字段与 intents[]
+// 元素**共用同一份定义**——之前 items 只写了 {"type":"object"}，模型不知道
+// 元素里能填什么，实测直接报 `intents[1]: expected object` 并白烧一轮。
+//
+// 同时补齐了结构体早已支持、但 schema 一直没声明的作战层字段
+// （attack_node_id / kill_criteria / role / tier / opsec / bypass_vector /
+// new_evidence_id / 四维因子）。缺这些字段时，提示词里「填四维因子让服务端
+// 折算 priority」「exploit 必带 kill_criteria」「挂攻击树」全变成空话：
+// 模型看不见字段，自然不会填。
+func intentFieldProps() map[string]any {
+	return map[string]any{
+		"summary": str("一句话描述这个探索方向：做什么+为什么。已写清方向即可，不依赖资产 id。"),
+		"asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"},
+			"description": "本方向要打的目标资产 id（0–3 个，来自 list_assets，不是探索节点 id）。**一条意图只锚一个攻击面**：同一主机 / 同一 API 簇 / 同一子域族最多 3 个；跨不相关主机或业务面请拆成不同意图——一条挂 8 个资产，worker 只会挨个浅试，等于八条都做不深。纯全局侦察才留空。"},
+		"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"},
+			"description": "上游锚点 id（可选，0/1/多个）：本方向由哪些【已确认的 fact/finding】综合得出。**只能填已存在的 fact/finding 节点 id**，不能填意图/目标/提示。顶层全新侦察方向留空（自动挂 origin fact）。"},
+		"continues": map[string]any{"type": "array", "items": map[string]any{"type": "integer"},
+			"description": "【仅接续时填】要接着哪条被掐断/收口的【意图】id（0/1/多个）。接续代数上限 3 次，超了会被拒绝。只有 summary 明说「接续/继续 #NNN」时才填，且要与 summary 里的 id 一致。"},
+		"priority": intp("优先级 0-10，默认5。直接逼近目标的利用链步=8-10；新入口面首次探明=6-7；补覆盖/复核=3-4；纯情报=1-2。同轮多意图按价值区分，别全默认 5。"),
+		"requires_intents": map[string]any{"type": "array", "items": map[string]any{"type": "integer"},
+			"description": "【仅严格串行链使用】先决意图 id：这些意图跑出结果前，本意图不会被 worker 领取。平行覆盖类方向不要填。"},
+		"hypothesis":       str("【建议填】本方向的假设：依据哪条 fact 的什么推测（引用 fact id）。worker 以它为验证目标。"),
+		"success_criteria": str("【建议填】怎么算成了/没成：期望拿到的 fact/finding 形态（如「拿到 admin cookie 的请求响应」）。"),
+		"attack_node_id": map[string]any{"type": "integer",
+			"description": "【推荐，尤其打击/后渗透类】要挂到哪条攻击树节点（manage_attack_tree 返回的 id）。挂了之后假设与止损线由节点承载，产出会回流到该节点。"},
+		"kill_criteria": str("止损线：出现什么信号立刻撤（如「连续 3 次 403/WAF 拦截或 2 次超时即转 parked」）。role=exploit/bypass/postex/collection 时服务端强制要求。"),
+		"role":          str("Worker 侧重：recon（测绘）/ reverse（逆向还原）/ exploit（打点）/ bypass（绕过）/ postex（后渗透）/ collection（取数）。exploit/bypass/postex/collection 必须同时给 hypothesis 与 kill_criteria。"),
+		"tier":          str("打击面分层：crown（域控/IAM/核心库/资金后台）/ core / outer。参与 priority 折算（crown=1.0 core=0.7 outer=0.4）。"),
+		"opsec":         str("噪声等级：low-noise / evasive / loud。"),
+		"bypass_vector": str("同一资产同一维度刚被证伪过时，声明与既往【本质不同】的绕过维度，否则 add_intent 硬拦截。与 new_evidence_id 二选一即可。"),
+		"new_evidence_id": map[string]any{"type": "integer",
+			"description": "解锁重派的新证据节点 id（fact/finding/primitive）。与 bypass_vector 二选一。"},
+		"impact": map[string]any{"type": "number",
+			"description": "四维因子 impact（0-10）：打穿后能拿到什么（域控/核心库=10，边缘信息=3）。"},
+		"probability": map[string]any{"type": "number",
+			"description": "四维因子 probability（0-10）：依据的证据强度（observed+已知链=8-9，纯推测=3-4）。"},
+		"cost": map[string]any{"type": "number",
+			"description": "四维因子 cost（0-10）：需要多少步与多少前置。服务端按 ROI=(impact*.4+probability*.3)/(1+cost*.2+risk*.1) 再乘 tier 权重折算 priority。给了四维因子就别手填 priority。"},
+		"risk": map[string]any{"type": "number",
+			"description": "四维因子 risk（0-10）：暴露与触发告警的程度。"},
+	}
+}
+
 func (t *ToolSet) addIntent() actool.CoreTool {
-	return t.writeExpTool("add_intent", "生成【探索方向】写入 frontier，并连入探索链路。意图是开放的探索方向，不是固定类型——用 summary 一句话自由描述要探索/验证/利用什么。\n"+
-		"★优先批量：一轮筛出的多个新方向放进 intents 数组一次提交（比逐条调用省往返）。返回 ids 数组，与 intents 等长同序（失败项 id=0，详情见 errors）。单条则省略 intents 直接给顶层 summary。",
-		obj(map[string]any{
-			"intents":          map[string]any{"type": "array", "description": "【优先用这个】要新增的探索方向数组，按顺序处理。每个元素字段同下方顶层字段（summary/asset_ids/parent_ids/priority）。返回 ids 与本数组等长、同序。", "items": map[string]any{"type": "object"}},
-			"summary":          str("[单条] 一句话描述这个探索方向：做什么+为什么。已写清方向即可，不依赖资产 id。"),
-			"asset_ids":        map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "本方向要测试/攻击的【目标资产 id】（**尽量传**，0/1/多个；是 list_assets 返回的资产 id，不是探索节点 id）：这条探索方向针对哪些资产（站点/接口/参数/主机等）。只要方向围绕某些具体资产就务必传上——它是「这条探索打哪些目标」的结构化标记，用于覆盖去重、把意图连入资产链路。仅当纯全局侦察、确实没有具体目标资产时才留空。"},
-			"parent_ids":       map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "上游锚点 id（可选，0/1/多个）：本方向由哪些【已确认的事实(fact)/发现(finding)】综合得出。**只能填已存在的 fact/finding 节点 id,不能填意图/目标/提示**——意图必须锚在已确认知识上,发现驱动而非凭空规划。多个事实共同产生一个新意图就传多个;顶层全新侦察方向请留空（会自动挂到任务起点 origin fact）。"},
-			"continues":        map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "【仅当本方向是接续某条旧方向时填】上游【意图】节点 id（0/1/多个）——即本方向要接着哪条被掐断/被收口的意图继续做。**只在 summary 里明说「接续/继续 #NNN」时才填**，且必须与 summary 里提到的意图 id 一致。接续代数有上限（最多接 3 次），超了会被拒绝——到那时请换一种本质不同的打法或转向别的方向，别再接。顶层全新方向留空。"},
-			"priority":         intp("优先级 0-10，默认5。直接逼近目标的利用链步=8-10；新入口面首次探明=6-7；补覆盖/复核=3-4；纯情报=1-2。同轮多意图按价值区分，别全默认 5。"),
-			"requires_intents": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "【仅严格串行链使用】本方向依赖的先决意图 id：这些意图跑出结果前，本意图不会被 worker 领取（平台开关关闭时仅作记录）。只在上一步的**实际产出**是下一步输入时填；平行覆盖类方向不要填，否则会白白等待。"},
-			"hypothesis":       str("【建议填】本方向的假设：依据哪条 fact 的什么推测（引用 fact id）。worker 会以它为验证目标，你下轮判「有没有产出」也有对照锚。"),
-			"success_criteria": str("【建议填】怎么算成了/没成：期望拿到的 fact/finding 形态（如「拿到 admin cookie 的请求响应」/「证实参数 X 不可注入的输出」）。"),
-		}),
+	fields := intentFieldProps()
+	top := map[string]any{
+		"intents": map[string]any{
+			"type":        "array",
+			"description": "【批量模式】要新增的探索方向数组，按顺序处理。元素字段与顶层完全相同。返回 ids 与本数组等长同序（失败项 id=0，见 errors）。",
+			"items":       map[string]any{"type": "object", "properties": fields, "required": []string{"summary"}},
+		},
+	}
+	for k, v := range fields {
+		top[k] = v
+	}
+	return t.writeExpTool("add_intent",
+		"生成【探索方向】写入 frontier，并连入探索链路。意图是开放的探索方向，不是固定类型——用 summary 一句话自由描述要探索/验证/利用什么。\n"+
+			"两种用法：①单条——直接给顶层 summary 等字段；②批量——多个方向放进 intents 数组（元素字段与顶层一致）。\n"+
+			"⚠ 参数报错时只修正字段形状原样重试，**不许靠扩大 asset_ids 范围或改写 summary 来绕过报错**——那是乱枪打鸟，会让 worker 挨个浅试。",
+		obj(top),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				Intents    []intentItem `json:"intents"`
@@ -1654,11 +1814,14 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			capN, active, threshold := t.intentRoundAddCap()
 			for i, it := range items {
 				if capN >= 0 && t.intentAdded >= capN {
+					// 报出 capN 而不是只报 active/threshold：接近阈值时上限会被收紧到 1
+					// （active >= threshold-2 分支），只写「6 条 / 阈值 8」会让 planner
+					// 读成「6<8 明明还有位置」，实测它因此反复重试并烧掉一轮。
 					errs[strconv.Itoa(i)] = fmt.Sprintf(
-						"派发节流：本任务未完成意图 %d 条（阈值 %d），本轮不再新增（已新建 %d 条）。"+
+						"派发节流：未完成意图 %d 条已接近阈值 %d，本轮最多只接受 %d 条新增，已用 %d 条，本条未创建。"+
 							"先等 worker 产出再派，或把多个方向合并成一条；规划轮本身不受影响，"+
 							"仍可读结果、prove_goal、写 fact。设置 intent_queue_limit=0 可关闭节流。",
-						active, threshold, t.intentAdded)
+						active, threshold, capN, t.intentAdded)
 					continue
 				}
 				id, err := t.addOneIntent(it)
@@ -1911,7 +2074,12 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 				for i := range criteria {
 					criteria[i] = strings.TrimSpace(criteria[i])
 				}
-				if len(a.Proofs) < len(criteria) {
+				// 目标文本表达「任一满足即可」（如「确认至少 1 个可用漏洞入口」）时，
+				// criteria 的「；」是 OR 候选，不是 AND 清单：只要提供的 proofs 覆盖
+				// 其中一条即可 met。否则 planner 只证明了上传一条就被「仅提供 1 条
+				// 证据」拒绝，目标永远无法 met（实测 goal#4 卡死）。
+				disjunctive := goalCriteriaIsDisjunctive(goalText(goalNode))
+				if len(a.Proofs) < len(criteria) && !disjunctive {
 					var unproven []string
 					for i, c := range criteria {
 						if i >= len(a.Proofs) {
@@ -1945,11 +2113,17 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 							sev = fp.Severity
 						}
 					}
+					// 用 planner 传的 criterion 原文；缺省时退回拆分后的第 i 条。
+					// OR 语义下 proofs 可能少于 criteria，直接索引 criteria[i] 会越界。
+					crit := strings.TrimSpace(pf.Criterion)
+					if crit == "" && i < len(criteria) {
+						crit = criteria[i]
+					}
 					if sev != "high" && sev != "critical" {
-						return actool.Errorf(fmt.Sprintf("第 %d 条 proof（「%s」）的证据 severity=%q，必须为 high/critical", i+1, criteria[i], sev)), nil
+						return actool.Errorf(fmt.Sprintf("第 %d 条 proof（「%s」）的证据 severity=%q，必须为 high/critical", i+1, crit, sev)), nil
 					}
 					proofList = append(proofList, goalProof{
-						Criterion:   criteria[i],
+						Criterion:   crit,
 						EvidenceID:  evID,
 						EvidenceSum: clipStr(evNodeSummary(evNode), 120),
 					})
@@ -2295,6 +2469,15 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				result.ChainIntentID = cid
 				result.ChainNote = note
 			}
+			// finding 级联（v5.1）：新 finding × 已有原语 → 更强的组合链（A+B→C）。
+			// 与续跳同门槛（critical/high），避免低危刷意图。
+			if sev := strings.ToLower(strings.TrimSpace(a.Severity)); sev == "critical" || sev == "high" {
+				dim := inferDimension(a.VulnClass + " " + a.Name + " " + a.Summary)
+				if comboID, comboNote := t.dispatchComboIntent(dim, a.Name, a.Summary,
+					pidList(a.AssetIDs), recorded.NodeID); comboID > 0 {
+					result.ChainNote += " " + comboNote
+				}
+			}
 		}
 		// 经验层（v0.4.94）：validator PASS 的 critical/high 上报 → playbook 入库 +
 		// 同簇端点变体意图族（确定性派发，planner 的 variant hunting 纪律之上再加下限）。
@@ -2354,6 +2537,13 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if c := strings.TrimSpace(it.Confidence); c != "" {
 		payload["confidence"] = c
 	}
+	// 弹药自动识别（v5.1）：fact 文本里埋着的凭据/令牌/内网段/WebShell 是下一跳
+	// 能力，不能只躺在文本里等模型偶然读到。命中即打标（ammo 字段进 war 弹药块），
+	// 落库后自动登记原语（同类型已有可用原语时跳过，避免刷屏）。
+	ammo := ScanAmmo(it.Summary + " " + it.Detail + " " + it.Evidence)
+	if len(ammo) > 0 {
+		payload["ammo"] = ammo
+	}
 	intent := pid(it.IntentID)
 	if intent <= 0 {
 		intent = defaultIntent
@@ -2388,6 +2578,11 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 		_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> fact
 	}
 	t.writes.Facts++
+	// 弹药自动登记：把识别出的下一跳能力沉淀成原语，让 planner 的弹药/链块直接
+	// 看到（而不是等模型自己想起来 register_primitive）。
+	if len(ammo) > 0 {
+		t.autoRegisterAmmoPrimitives(ammo, it.Summary, id)
+	}
 	// 事实已经写下去了，但锚点里指向不存在资产的边被丢弃了。把这件事告诉模型，
 	// 它下次就知道该 asset id 根本不存在——否则它会一直用同一个假 id，
 	// 而 planner 看到的资产链路里会少掉本该关联的资产。
@@ -2395,6 +2590,42 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 		t.lastMissingAssets = append(t.lastMissingAssets, missing...)
 	}
 	return id, nil
+}
+
+// autoRegisterAmmoPrimitives 把 record_fact 弹药扫描命中的类型自动登记成原语。
+// 只登记「下一跳能力」类；信息泄露太泛不自动登记。同类型已有可用原语时跳过，
+// 避免每条 fact 都刷一条重复原语。
+func (t *ToolSet) autoRegisterAmmoPrimitives(ammo []string, summary string, sourceID int64) {
+	if t == nil || t.ts == nil {
+		return
+	}
+	for _, pt := range ammo {
+		if pt == PrimInfoLeak {
+			continue
+		}
+		if _, ok := t.findAvailablePrimitive(pt, ""); ok {
+			continue
+		}
+		payload := map[string]any{
+			"ptype":          pt,
+			"target":         "",
+			"summary":        "[自动识别] " + firstLine(summary, 60),
+			"detail":         "由 record_fact 弹药扫描自动登记；确认后补 target/spec",
+			"source_node_id": sourceID,
+		}
+		priority := 6
+		switch pt {
+		case PrimCred, PrimToken, PrimFoothold:
+			priority = 8
+		}
+		id, err := t.ts.AddNode(db.KindPrimitive, payload, priority, db.StatePrimitiveAvailable, "auto-ammo", nil)
+		if err != nil {
+			continue
+		}
+		if sourceID > 0 {
+			_ = t.ts.Link(sourceID, db.RelAmmunition, id)
+		}
+	}
 }
 
 // missingAssetIDs returns the subset of ids that do NOT exist in the asset
@@ -2433,64 +2664,20 @@ func (t *ToolSet) missingAssetIDs(ids []int64) []int64 {
 //
 // 返回空串表示放行；非空是给模型的中文纠正提示（含资产标签，便于它自己纠正）。
 // 查询失败 fail-open（返回空串）——闸门故障不能把正常任务全部卡死，由调用方记日志。
+// scopeGuardError 已退役（v5 作战层）。
+//
+// 为什么退役：task_scope 从"写回闸门"降级为"作战种子与覆盖分母"。高级黑帽的
+// 扩面本来就是发现驱动的——从种子侦察出的同 IP 旁站、C 段主机、证书 SAN 关联域、
+// JS 外链 API、云存储桶、内网可达段，恰恰是整场作战最有价值的打击面。把它们挡在
+// 写回之外，等于强迫 Planner 对已经看见的东西装瞎，攻击链在数据层就断了。
+//
+// 仍然生效的硬禁止只有两类（都在别处执行，不在这里）：
+//   - 用户显式配置的资产拦截规则（CheckAssetsIntercept，系统级黑名单）；
+//   - task_constraints 里的 deny 清单。
+//
+// 保留函数壳与签名：调用点不必改动，语义从"阻断"变为"永不阻断"。
 func (t *ToolSet) scopeGuardError(ids []int64) string {
-	if !t.ScopeWriteGuard || t.as == nil || t.taskID <= 0 || len(ids) == 0 {
-		return ""
-	}
-	own, source, foreign, err := t.as.ClassifyAssetsForTask(t.taskID, ids)
-	if err != nil {
-		return "" // fail-open：分类查询故障不阻断正常任务，由调用方日志兜底
-	}
-	_ = own
-	if t.ScopeInheritWrites {
-		source = nil
-	}
-	if len(source) == 0 && len(foreign) == 0 {
-		return ""
-	}
-	label := func(ids []int64) string {
-		assets, err := t.as.GetByIDs(ids)
-		if err != nil {
-			return ""
-		}
-		parts := make([]string, 0, len(assets))
-		for i, a := range assets {
-			if a == nil {
-				continue
-			}
-			name := a.Domain
-			if name == "" {
-				name = a.URL
-			}
-			if name == "" {
-				name = a.IP
-			}
-			if name == "" {
-				name = a.AppName
-			}
-			if name == "" {
-				name = a.RootDomain
-			}
-			if i >= 6 {
-				parts = append(parts, fmt.Sprintf("…等 %d 个", len(assets)))
-				break
-			}
-			parts = append(parts, fmt.Sprintf("#%d %s", a.ID, name))
-		}
-		return strings.Join(parts, "、")
-	}
-	var b strings.Builder
-	b.WriteString("范围守卫：以下资产不属于本任务自有范围，禁止写回/上报：")
-	if len(source) > 0 {
-		b.WriteString(fmt.Sprintf("\n· 来源/继承任务范围（只读，默认不可写）：%s", label(source)))
-	}
-	if len(foreign) > 0 {
-		b.WriteString(fmt.Sprintf("\n· 完全越界：%s", label(foreign)))
-	}
-	b.WriteString("\n处理方式（二选一）：① 把本条结论的 asset_ids 改成自有范围资产，或删掉 asset_ids 让系统只记结论本身；" +
-		"② 若该资产确在本任务授权内，先用 add_task_scope 显式纳入本任务范围后重试。" +
-		"跨域名归属类结论必须先在两个域各自取证复核（本域复验 200/内容一致），未复核一律按 inferred 写，不得标 observed。")
-	return b.String()
+	return ""
 }
 
 var (
@@ -2939,7 +3126,9 @@ func (t *ToolSet) killWorkTool() actool.CoreTool {
 				return actool.Errorf("intent_id 必须是本任务的意图（关联任务意图只读）"), nil
 			}
 			if err := t.killWork(id); err != nil {
-				return actool.Errorf(err.Error()), nil
+				// 竞态：planner 看到意图在跑，调用时 worker 刚好收尾。只说「没有运行中的
+				// work」会让 planner 反复重试或困惑；直接告诉它下一步该做什么。
+				return actool.Errorf(err.Error() + "；若意图已结束，直接 retire_intent 清理即可，不必重试 kill"), nil
 			}
 			return actool.Text(fmt.Sprintf("已向意图 %d 的 work 发送终止信号", id)), nil
 		})
@@ -2976,7 +3165,8 @@ func (t *ToolSet) steerWorkTool() actool.CoreTool {
 				return actool.Errorf("message 必填"), nil
 			}
 			if err := t.steerWork(id, a.Message); err != nil {
-				return actool.Errorf(err.Error()), nil
+				// 同 kill_work：竞态下意图可能刚收尾。给出下一步动作，避免 planner 反复重试。
+				return actool.Errorf(err.Error() + "；若意图已结束，直接 retire_intent 清理或按产出派新意图，不必重试 steer"), nil
 			}
 			return actool.Text(fmt.Sprintf("已向意图 %d 的 work 注入纠偏指令（下一步生效）", id)), nil
 		})
@@ -3283,6 +3473,9 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.expandDigest(),
 		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.listGoals(), t.addIntent(), t.retireIntent(), t.proveGoal(), t.goalMet(),
 		t.killWorkTool(), t.steerWorkTool(),
+		// 作战层（v5）：攻击树与能力原语。攻击树承载"假设-前置-证据-状态"，
+		// 原语承载"已攥在手里的下一跳能力"，两者共同构成跨唤醒不丢的战略记忆。
+		t.manageAttackTree(), t.registerPrimitive(),
 		// report_finding：规划态势研判时若自身已确证漏洞，可直接登记（与 worker 同工具）。
 		t.addFinding(),
 		// list_companies：查看企业列表 + scope + 资产数（拿 company_id / 理解归属范围）。
@@ -3308,7 +3501,7 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// kb_search / kb_get / kb_mark_used：跨任务实战知识库（内置/人工采纳的条目）。
 		t.kbSearch(), t.kbGet(), t.kbMarkUsed(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。
-		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
+		t.listenerStart(), t.listenerStop(), t.listenerSessions(), t.listenerExec(), t.tlsSAN(),
 		// oast_token / oast_poll：带外回调检测（盲 SSRF/XXE/无回显注入的确定性证据）。
 		// 监听器由服务端启动时开启（只绑 loopback），token 铸造/轮询无需审批。
 		t.oastToken(), t.oastPoll(),

@@ -60,10 +60,15 @@ var trustedToolOutputs = map[string]bool{
 	"TodoWrite":      true,
 	// 结构化只读回执：测试/调用方会直接 json.Unmarshal 这些结果，包边界会破坏
 	// 机器消费；它们仍是数据，但已经由平台以 JSON 结构提供，提示词契约足够。
-	"get_finding_traffic":  true,
-	"get_task_node_detail": true,
-	"traffic_search":       true,
-	"traffic_get":          true,
+	//
+	// get_task_node_detail 刻意**不在**这里：它返回的是探索图节点的完整内容
+	// （fact/finding 的 summary、evidence、PoC），那些字节最终来自目标——正是
+	// 该被隔离的东西。把它放行等于让 reporter（写最终报告的 agent）成为唯一
+	// 一个读到目标注入文本却没有边界的角色。调用方只用 strings.Contains 检查
+	// 字段存在性，加边界不影响它们。
+	"get_finding_traffic": true,
+	"traffic_search":      true,
+	"traffic_get":         true,
 }
 
 // promptInjectionPatterns 覆盖常见英文/中文话术。命中只加安全标记，不删内容。

@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -366,6 +367,68 @@ func (t *ToolSet) buildHTTPClient(jar http.CookieJar, follow, insecure bool, tim
 			t.programWindowStart, t.programWindowEnd, t.programLoc)
 	}
 	return c, nil
+}
+
+// tlsSAN 对 HTTPS 目标做 TLS 握手并提取证书 SAN（攻击面扩展线索）。
+func (t *ToolSet) tlsSAN() actool.CoreTool {
+	return readTool("tls_san",
+		"对 HTTPS 目标做 TLS 握手并提取证书 SAN（Subject Alternative Name）里的域名/IP。同证书覆盖的域名往往同属一个组织/同一套基础设施，是攻击面扩展的高价值线索——拿到后用 insert_assets 登记新域名（type=subdomain/root_domain），再派意图验证。走任务出口代理，留痕。",
+		obj(map[string]any{
+			"host": str("目标主机（域名或 IP）"),
+			"port": intp("端口，默认 443"),
+		}, "host"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				Host string `json:"host"`
+				Port int    `json:"port"`
+			}
+			_ = json.Unmarshal(in, &a)
+			host := strings.TrimSpace(a.Host)
+			if host == "" {
+				return actool.Errorf("host 不能为空"), nil
+			}
+			port := a.Port
+			if port <= 0 {
+				port = 443
+			}
+			// 走任务出口代理（与 http_request 同源）；insecure=true 因为目标证书
+			// 可能自签/过期，我们只要 SAN 不校验信任链。
+			client, err := t.buildHTTPClient(nil, false, true, 15*time.Second)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			u := fmt.Sprintf("https://%s/", net.JoinHostPort(host, fmt.Sprintf("%d", port)))
+			req, err := http.NewRequestWithContext(ctx, http.MethodHead, u, nil)
+			if err != nil {
+				return actool.Errorf("构造请求失败: " + err.Error()), nil
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				return actool.Errorf("TLS 握手/请求失败: " + err.Error()), nil
+			}
+			defer resp.Body.Close()
+			if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+				return actool.Errorf("未拿到证书（目标可能不是 HTTPS 或握手未完成）"), nil
+			}
+			c := resp.TLS.PeerCertificates[0]
+			var ips []string
+			for _, ip := range c.IPAddresses {
+				ips = append(ips, ip.String())
+			}
+			return jsonResult(map[string]any{
+				"host":         host,
+				"port":         port,
+				"status":       resp.StatusCode,
+				"subject":      c.Subject.String(),
+				"issuer":       c.Issuer.String(),
+				"dns_names":    c.DNSNames,
+				"ip_addresses": ips,
+				"not_before":   c.NotBefore.Format(time.RFC3339),
+				"not_after":    c.NotAfter.Format(time.RFC3339),
+				"note":         "SAN 里的域名是攻击面扩展线索；用 insert_assets 登记新域名（type=subdomain/root_domain），再派意图验证。",
+			})
+		},
+	)
 }
 
 func parseHeaderLines(s string) [][2]string {

@@ -33,6 +33,31 @@ import (
 // -ldflags "-X main.version=<tag>". Defaults to "dev" for local builds.
 var version = "dev"
 
+// ensureDataGoMod 在 data 目录放一个独立 go.mod，让 `go build ./...` 不扫描
+// worker 下载到 data/tasks/<id>/ 下的第三方源码。
+//
+// 实测：worker 把 GVA 源码下载到 data/tasks/1/i262/ 后，主模块 `go build ./...`
+// 报 "no required module provides package github.com/flipped-aurora/..."——Go 会
+// 扫描模块内所有 .go 文件，而 data/ 是运行时数据目录，不该参与主模块构建。
+// 写失败只记日志，不阻断启动。
+func ensureDataGoMod(dataDir string) {
+	if dataDir == "" {
+		return
+	}
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		log.Printf("[data] 创建 %s 失败（不影响启动）: %v", dataDir, err)
+		return
+	}
+	p := filepath.Join(dataDir, "go.mod")
+	if _, err := os.Stat(p); err == nil {
+		return
+	}
+	content := "// 让 Go 工具链把 data/ 当作独立模块，避免扫描 worker 下载的第三方源码。\nmodule pojun-data\n\ngo 1.21\n"
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		log.Printf("[data] 写入 %s 失败（不影响启动）: %v", p, err)
+	}
+}
+
 const banner = `
     _    ____ _____ _______  __
    / \  |  _ \_   _| ____\ \/ /
@@ -93,6 +118,34 @@ func main() {
 	os.Exit(run())
 }
 
+// prependToolPath moves the user-level Go bin to the front of PATH on Windows so
+// the CLI toolset installed there (nuclei, ffuf, httpx, subfinder, gobuster,
+// naabu, katana, dalfox, and the python3 shim) wins over Windows' own shims.
+// %LOCALAPPDATA%\Microsoft\WindowsApps ships python3.exe as a Store execution
+// alias: it passes an existence check, then exits 0 with no output — which reads
+// to a worker as "the script printed nothing", not "no interpreter", and sends a
+// false "method failed" signal back to the planner. No-op off Windows.
+func prependToolPath() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	bin := filepath.Join(home, "go", "bin")
+	if st, err := os.Stat(bin); err != nil || !st.IsDir() {
+		return
+	}
+	cur := os.Getenv("PATH")
+	sep := string(os.PathListSeparator)
+	// Skip when already leading, so repeated boots don't stack duplicates.
+	if strings.HasPrefix(strings.ToLower(cur), strings.ToLower(bin+sep)) {
+		return
+	}
+	_ = os.Setenv("PATH", bin+sep+cur)
+}
+
 func run() int {
 	var (
 		addr    = flag.String("addr", defaultListenAddr, "HTTP listen address (default loopback; use 0.0.0.0:8787 to expose)")
@@ -103,6 +156,14 @@ func run() int {
 		tlsMode = flag.String("tls", "auto", "certificate mode override for this run: auto|off|selfsigned|import|acme (auto = persisted settings)")
 	)
 	flag.Parse()
+
+	// 工具链 PATH 前置：Windows 的 %LOCALAPPDATA%\Microsoft\WindowsApps 默认
+	// 排在 PATH 前面，其中的 python3.exe 是应用商店「执行别名」——存在性检查
+	// 通过、执行却静默返回 0 且零输出。worker 会把这种结果读成「脚本没输出」
+	// 而不是「解释器不存在」，据此判定方法无效并向 planner 回报假失败。
+	// 把用户级 Go bin（nuclei/ffuf/httpx/subfinder/gobuster/python3 shim…）
+	// 提到前面，让 Git Bash 解析到真解释器。
+	prependToolPath()
 
 	// 非回环绑定时喊一声：默认是回环，改成 0.0.0.0/:PORT 属于显式选择，
 	// 但开机后日志里必须留下暴露面的痕迹。
@@ -119,6 +180,7 @@ func run() int {
 	// 资源自适应：启动早期只做只读容量探测（CPU/内存/负载/cgroup/磁盘），装上的
 	// 是中性计划——不改 worker/作业/扫描/Go 运行时。设置页开启后 server 会按库
 	// 里的设置重新推导并应用；探测失败只降级对应维度，不阻断启动。
+	ensureDataGoMod(*dataDir)
 	resource.Init(*dataDir)
 	c, _, _ := resource.Snapshot()
 	log.Printf("[resource] 容量: CPU=%.2f 核 内存=%dMB 可用=%dMB 磁盘剩余=%dMB 负载=%.2f cgroup_v2=%v 容器=%v",

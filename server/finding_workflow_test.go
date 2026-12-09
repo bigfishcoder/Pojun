@@ -280,6 +280,11 @@ func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 	s, f, request := trafficEvidenceServer(t)
 	pg := s.m.pg
 	ctx := context.Background()
+	// 自包含：上一个迁移测试会 RemoveAgentFromTool("reporter","traffic_search") 并留着
+	// 这个状态（测试共享同一个 PG），这里显式补回绑定，避免顺序依赖导致假失败。
+	if err := pg.AddAgentToToolBinding("reporter", []string{"traffic_search", "traffic_get"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := pg.SetBool(settingAgentTrafficBinding, true); err != nil {
 		t.Fatal(err)
 	}

@@ -343,6 +343,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV7(); err != nil {
 		return fmt.Errorf("seed intercept rules v7: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV8(); err != nil {
+		return fmt.Errorf("seed intercept rules v8: %w", err)
+	}
 	if err := d.migrateListenerRuleTimeout(); err != nil {
 		return fmt.Errorf("migrate listener rule timeout: %w", err)
 	}
@@ -877,6 +880,54 @@ ON CONFLICT DO NOTHING`,
 	}
 	// v7 规则全部匹配 tool_input（Bash 等执行面工具），Bash 已在默认启用集内，
 	// 无需补 enabled 工具。
+	return nil
+}
+
+// httpWriteInterceptTools 是「会改变目标业务状态」的 HTTP 执行工具。它们
+// 需要进拦截系统才能被内置规则「[内置] 写方法 HTTP 请求」研判；只读 HTTP
+// 工具（http_probe 只给命令）不进集。
+var httpWriteInterceptTools = []string{"http_request"}
+
+// seedDefaultInterceptRulesV8 brings the write-method HTTP request rule into
+// the intercept system：http_request 可发任意 method，写方法会改变目标业务
+// 状态（下单/领取/提现/改绑/删除），必须与只读探测区分。同 V4–V7 的「按名
+// 补种」：flag 早退也可能吞掉新规则，所以除了批次 flag 之外再按规则名检查。
+func (d *DB) seedDefaultInterceptRulesV8() error {
+	if err := d.seedBuiltinInterceptRulesBatch("v8", "intercept_default_rules_v8_http_write"); err != nil {
+		return err
+	}
+	for _, r := range builtinInterceptRules {
+		if r.seedBatch != "v8" {
+			continue
+		}
+		var exists bool
+		if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM intercept_rules WHERE name=$1)`, r.name).Scan(&exists); err != nil {
+			return fmt.Errorf("probe v8 rule %q: %w", r.name, err)
+		}
+		if exists {
+			continue // 用户编辑过或已插入——不动
+		}
+		if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+VALUES ($1, true, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT DO NOTHING`,
+			r.name, r.priority, r.target, r.typ, r.pattern, r.action, r.message,
+			r.timeoutEnabled, r.timeoutSeconds, r.timeoutAction,
+		); err != nil {
+			return fmt.Errorf("reseed v8 rule %q: %w", r.name, err)
+		}
+	}
+	// 已保存过 enabled 工具集的实例一次性补齐 http_request（V4/V5/V6 同款 append）。
+	// 不减任何既有项：用户显式移除的工具不会被重新塞回。
+	if raw, ok, err := d.GetSetting("intercept_enabled_tools"); err != nil {
+		return err
+	} else if ok {
+		if merged, changed := mergeEnabledInterceptTools(raw, httpWriteInterceptTools...); changed {
+			if err := d.SetSetting("intercept_enabled_tools", merged); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 

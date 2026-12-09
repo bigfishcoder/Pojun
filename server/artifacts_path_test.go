@@ -39,6 +39,15 @@ func TestResolveArtifactPath(t *testing.T) {
 	if _, err := resolveArtifactPath(taskRoot, runDir, "   "); err == nil {
 		t.Fatal("空 path 应拒绝")
 	}
+	// worker 常见误用：把 runDir 的目录名（i2）又写进相对路径。
+	// 实际文件在 runDir/upload.txt，传 i2/upload.txt 应回退解析成功。
+	dupFile := filepath.Join(runDir, "upload.txt")
+	if err := os.WriteFile(dupFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveArtifactPath(taskRoot, runDir, "i2/upload.txt"); err != nil || got != dupFile {
+		t.Fatalf("重复 runDir 前缀应回退: got=%q err=%v", got, err)
+	}
 	// 名字以 .. 开头但不是父目录（如 ..foo）应允许。
 	if err := os.WriteFile(filepath.Join(runDir, "..foo"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)

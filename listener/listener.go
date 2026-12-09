@@ -35,6 +35,14 @@ const (
 	// MaxSessionsPerListener 是每个监听器保留的会话上限。监听器按设计对公网开放，
 	// 不限量的话一个扫描器就能把会话列表和 goroutine 堆到内存耗尽。
 	MaxSessionsPerListener = 2000
+	// MaxConcurrentConns 是单个监听器同时处理的连接上限。会话列表有上限但
+	// goroutine 没有——扫描器高频回连时每个连接一个读 goroutine 会瞬间堆爆。
+	// 超限的连接直接断开（真回连会重试，扫描器不会）。
+	MaxConcurrentConns = 512
+	// FirstDataTimeout 是连接建立后等待首字节的上限。端口扫描/健康检查/挂连接
+	// 只连不发，超过这个时间直接断开，避免空连接长期占用 goroutine。
+	// 已发过数据的会话不受此限（反弹 shell 静默是正常的）。
+	FirstDataTimeout = 60 * time.Second
 	// MinPort/MaxPort 是允许绑定的端口范围。
 	MinPort = 1024
 	MaxPort = 65535
@@ -73,6 +81,8 @@ type Listener struct {
 	ln   net.Listener
 	ctx  context.Context
 	stop context.CancelFunc
+	// sem 限制并发读 goroutine 数量（容量 MaxConcurrentConns）。
+	sem chan struct{}
 	// onSession 在会话首次读到数据时异步回调（带已捕获的 preview），供上层
 	// 把「回连已建立」变成事件（写 fact / 登记原语 / 唤醒 planner）。
 	onSession func(name string, s Session)
@@ -182,14 +192,19 @@ func (m *Manager) Start(name string, port int) (*Listener, error) {
 		return nil, fmt.Errorf("绑定 :%d 失败: %w", port, err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	l := &Listener{Name: name, Port: port, StartedAt: time.Now(), ln: ln, ctx: ctx, stop: stop, onSession: m.onSession}
+	l := &Listener{Name: name, Port: port, StartedAt: time.Now(), ln: ln, ctx: ctx, stop: stop, sem: make(chan struct{}, MaxConcurrentConns), onSession: m.onSession}
 	m.listeners[name] = l
 	go l.acceptLoop()
 	return l, nil
 }
 
-// acceptLoop 接受回连，每个连接一个读 goroutine。
+// acceptLoop 接受回连，每个连接一个读 goroutine（受 sem 限流）。
 func (l *Listener) acceptLoop() {
+	if l.sem == nil {
+		// 兜底：直接构造 Listener（测试/内部）未初始化 sem 时补上，
+		// 否则 nil channel 的 select 永远走 default，所有连接都会被断开。
+		l.sem = make(chan struct{}, MaxConcurrentConns)
+	}
 	for {
 		conn, err := l.ln.Accept()
 		if err != nil {
@@ -199,7 +214,16 @@ func (l *Listener) acceptLoop() {
 			_ = conn.Close()
 			return
 		}
-		go l.handleConn(conn)
+		select {
+		case l.sem <- struct{}{}:
+			go func() {
+				defer func() { <-l.sem }()
+				l.handleConn(conn)
+			}()
+		default:
+			// 并发连接已满：直接断开，防止扫描器把 goroutine 堆爆。
+			_ = conn.Close()
+		}
 	}
 }
 
@@ -232,6 +256,11 @@ func (l *Listener) handleConn(conn net.Conn) {
 	notified := false
 	for {
 		if l.ctx.Err() != nil {
+			return
+		}
+		// 连接建立后迟迟不发数据（端口扫描/健康检查/挂连接）在首数据超时后
+		// 直接断开，避免空连接长期占用 goroutine。已发过数据的会话不受限。
+		if !notified && time.Since(now) > FirstDataTimeout {
 			return
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
@@ -273,7 +302,11 @@ func (l *Listener) handleConn(conn net.Conn) {
 			}
 			l.mu.Unlock()
 			if cb != nil {
-				go cb(l.Name, snap)
+				go func() {
+					// 回调 panic 不能拖垮整个进程（goroutine panic 会 crash）。
+					defer func() { _ = recover() }()
+					cb(l.Name, snap)
+				}()
 			}
 		}
 		if err != nil {

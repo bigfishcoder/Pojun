@@ -45,6 +45,13 @@ services:
       # 更新专用代理：只作用于版本检查/整包下载/hostd 跟随升级；不改变目标流量出口。
       # 留空则按「装机代理 → 全局代理 → 直连」回退。
       POJUN_UPDATE_PROXY: ${POJUN_UPDATE_PROXY:-}
+      # 带外回调检测（OAST）：镜像内没有 config.json，只能用环境变量开启。
+      # 盲 SSRF/XXE/无回显注入靠它做确定性证明；监听器只绑 loopback，
+      # 公网回连由 POJUN_OAST_EXTERNAL_BASE 指向的隧道/反代提供。
+      POJUN_OAST_ENABLED: ${POJUN_OAST_ENABLED:-0}
+      POJUN_OAST_LISTEN_ADDR: ${POJUN_OAST_LISTEN_ADDR:-127.0.0.1:16515}
+      POJUN_OAST_EXTERNAL_BASE: ${POJUN_OAST_EXTERNAL_BASE:-}
+      POJUN_OAST_ZONE: ${POJUN_OAST_ZONE:-}
     ports:
       # 默认仅本机：控制台能在宿主机执行命令，暴露必须是显式选择。
       # 局域网直连：POJUN_BIND_IP=0.0.0.0 docker compose up -d（不推荐，优先 HTTPS 反代）。

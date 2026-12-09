@@ -158,6 +158,9 @@ func Load() Config {
 	var c Config
 	b, err := os.ReadFile(Path())
 	if err != nil {
+		// 容器形态没有 config.json：OAST 只能靠环境变量开启，缺了这一步
+		// 即使 compose 注入了 POJUN_OAST_ENABLED 也永远不会生效。
+		applyOASTEnv(&c.OAST)
 		return c
 	}
 	if err := json.Unmarshal(b, &c); err != nil {
@@ -165,9 +168,35 @@ func Load() Config {
 		configErrOnce.Do(func() {
 			log.Printf("[config] 配置文件 %s 解析失败，已回退到默认值：%v", Path(), err)
 		})
-		return Config{}
+		var zero Config
+		applyOASTEnv(&zero.OAST)
+		return zero
 	}
+	applyOASTEnv(&c.OAST)
 	return c
+}
+
+// applyOASTEnv 用环境变量覆盖 OAST 配置段。镜像里没有 config.json（docker
+// 部署只注入环境变量），没有这层覆盖时 oast_token/oast_poll 会一直报「未启用」。
+// 环境变量优先于配置文件，语义与 POJUN_PG_DSN 一致。
+func applyOASTEnv(c *OASTConfig) {
+	if v := strings.TrimSpace(os.Getenv("POJUN_OAST_ENABLED")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			c.Enabled = true
+		case "0", "false", "no", "off":
+			c.Enabled = false
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("POJUN_OAST_LISTEN_ADDR")); v != "" {
+		c.ListenAddr = v
+	}
+	if v := strings.TrimSpace(os.Getenv("POJUN_OAST_EXTERNAL_BASE")); v != "" {
+		c.ExternalBase = v
+	}
+	if v := strings.TrimSpace(os.Getenv("POJUN_OAST_ZONE")); v != "" {
+		c.Zone = v
+	}
 }
 
 // SkillDir returns the skill root directory with precedence:

@@ -89,7 +89,85 @@ func (t *ToolSet) pivotRecon() actool.CoreTool {
 		})
 }
 
+// originUnmask 是源站回溯判定器：把 CDN 识别材料 + 候选来源变成结构化结论。
+func (t *ToolSet) originUnmask() actool.CoreTool {
+	return readTool("origin_unmask",
+		"源站回溯判定器：目标前置了 CDN/WAF 时，把「该打哪个 IP」算出来。"+
+			"输入是已经收集到的材料（当前解析 IP、响应头/证书文本、子域解析映射、证书 SAN、历史 DNS），"+
+			"输出 CDN 判定 + 源站候选表（带证据强度）+ 下一步验证命令（含 curl --resolve / Host 头伪造）。"+
+			"先用 dns/证书/子域枚举工具（或 Bash 跑 dig/curl）拿到原文，再把这个工具当判定器用——它不发请求。"+
+			"判据：解析落在公开 CDN 段=源站未暴露；子域直连非 CDN IP=经典源站泄露；证书 SAN=同基础设施扩展。",
+		obj(map[string]any{
+			"host":         str("目标主域（与 Host 头一致）"),
+			"resolved_ips": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "当前 A 记录解析到的 IPv4 列表"},
+			"header_blob":  str("目标响应的全部响应头 + 证书 Subject/Issuer/CN 拼接文本（用于 CDN/WAF 指纹识别）"),
+			"sub_domain_ips": map[string]any{
+				"type":                 "object",
+				"description":          "子域名 → 解析 IP 列表，如 {\"mail.example.com\":[\"1.2.3.4\"]}",
+				"additionalProperties": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			},
+			"cert_sans":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "同证书 SAN 里的域名"},
+			"history_ips": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "历史 DNS 解析过的 IP（迁移前可能是源站）"},
+		}, "host"),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				Host        string              `json:"host"`
+				ResolvedIPs []string            `json:"resolved_ips"`
+				HeaderBlob  string              `json:"header_blob"`
+				SubDomainIP map[string][]string `json:"sub_domain_ips"`
+				CertSANs    []string            `json:"cert_sans"`
+				HistoryIPs  []string            `json:"history_ips"`
+			}
+			_ = json.Unmarshal(in, &a)
+			host := strings.TrimSpace(a.Host)
+			if host == "" {
+				return actool.Errorf("host 不能为空"), nil
+			}
+			rep := recon.AnalyzeOrigin(host, a.ResolvedIPs, a.HeaderBlob, a.SubDomainIP, a.CertSANs, a.HistoryIPs)
+			return jsonResult(rep)
+		})
+}
+
+// privEscalationPlan 是提权与横向判定器：把落地后的环境探测输出变成可执行路径清单。
+func (t *ToolSet) privEscalationPlan() actool.CoreTool {
+	return readTool("priv_escalation_plan",
+		"提权与横向判定器：拿到 webshell/低权后，把环境探测输出算成按优先级排序的提权路径 + 横向线索。"+
+			"各字段可选，一次可传多段——传多少算多少："+
+			"id_output（id/whoami）、uname_output（uname -a）、os_release、sudo_list（sudo -l）、"+
+			"suid（find / -perm -4000 2>/dev/null）、caps（getcap -r / 2>/dev/null）、cron、"+
+			"mounts（cat /proc/mounts）、docker_sock（ls -la /var/run/docker.sock）、env_output、"+
+			"ssh_keys（~/.ssh 内容）、history_files、config_files（web 配置/.env/db 配置）。"+
+			"先用 webshell_exec / bash 跑这些命令拿原文，再交给本工具判定——它不执行命令。"+
+			"输出：容器判定、root 判定、提权路径（docker.sock/lxd/sudo/SUID/capabilities/cron/内核，按可靠度排序，每条带可直接跑的命令）、"+
+			"横向线索（SSH 私钥/配置里的凭据/历史命令里的内网目标）、共享托管等环境的专用提示。",
+		obj(map[string]any{
+			"id_output":     str("id / whoami 输出"),
+			"uname_output":  str("uname -a 输出"),
+			"os_release":    str("cat /etc/os-release 输出"),
+			"sudo_list":     str("sudo -l 输出"),
+			"suid":          str("find / -perm -4000 2>/dev/null 输出"),
+			"caps":          str("getcap -r / 2>/dev/null 输出"),
+			"cron":          str("cat /etc/crontab 与 ls -la /etc/cron* 输出"),
+			"writable_dirs": str("find / -writable -type d 2>/dev/null 节选"),
+			"mounts":        str("mount 或 cat /proc/mounts 输出"),
+			"docker_sock":   str("ls -la /var/run/docker.sock 或 docker ps 输出"),
+			"env_output":    str("env 输出"),
+			"passwd_file":   str("cat /etc/passwd 输出"),
+			"ssh_keys":      str("ls -la ~/.ssh 与私钥内容节选"),
+			"history_files": str("cat ~/.bash_history 等历史命令"),
+			"config_files":  str("web 配置/.env/数据库配置内容"),
+			"shadow_read":   str("cat /etc/shadow 是否成功的输出"),
+			"target_kind":   str("环境类型：shared_hosting / docker / vm / bastion / unknown（默认 unknown）"),
+		}),
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var a recon.PrivInput
+			_ = json.Unmarshal(in, &a)
+			rep := recon.AnalyzePrivilege(a)
+			return jsonResult(rep)
+		})
+}
+
 // ReconTools 返回立足点侦察解析工具集。
 func (t *ToolSet) ReconTools() []actool.CoreTool {
-	return []actool.CoreTool{t.pivotRecon()}
+	return []actool.CoreTool{t.pivotRecon(), t.originUnmask(), t.privEscalationPlan()}
 }

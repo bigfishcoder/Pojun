@@ -172,10 +172,11 @@ func ReviewEvidence(severity, vulnclass, evidence string) EvidenceReview {
 // 也可传 finding_node_id 读取已登记漏洞节点的 payload（summary/evidence.poc）。
 func (t *ToolSet) evidenceCheck() actool.CoreTool {
 	return readTool("evidence_check",
-		"审查漏洞证据是否能支撑危害结论并通过 SRC 验收（原始请求/响应、复现命令、身份、数据量/敏感字段、权限或写测试、是否脱敏、附件/流量绑定）。上报前先跑一次，按 missing 补齐；high/critical 不建议在缺核心项时结束。",
+		"审查漏洞证据是否能支撑危害结论并通过 SRC 验收（原始请求/响应、复现命令、身份、数据量/敏感字段、权限或写测试、是否脱敏、附件/流量绑定）。上报前先跑一次，按 missing 补齐；high/critical 不建议在缺核心项时结束。"+
+			"**参数二选一**：有任务探索图上下文的 agent 传 finding_node_id（或 evidence）；没有任务图的 agent（如 reporter 会话）**必须把证据原文传 evidence**，传 finding_node_id 会报「没有任务探索图上下文」。",
 		obj(map[string]any{
-			"evidence":        str("待审查的证据文本（可选；与 finding_node_id 二选一或同时给，同时给时以 evidence 为准）"),
-			"finding_node_id": idp("可选：已登记漏洞的探索节点 ID；读取其 payload 里的 summary/evidence.poc/vulnclass/severity"),
+			"evidence":        str("待审查的证据文本（无任务图上下文的 agent 必填；与 finding_node_id 二选一或同时给，同时给时以 evidence 为准）"),
+			"finding_node_id": idp("可选：已登记漏洞的探索节点 ID（需要任务探索图上下文；reporter 等无图 agent 不要传）"),
 			"severity":        str("critical|high|medium|low（可选，默认从节点读取或 medium）"),
 			"vulnclass":       str("漏洞类别（可选，用于判断该类必须补哪几项）"),
 		}),

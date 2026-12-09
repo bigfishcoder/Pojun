@@ -412,13 +412,18 @@ export default function MCPPage() {
               env: parseEnv(form.env),
               insecure: false,
             };
-      await api.saveMcpServer({
+      const res = await api.saveMcpServer({
         ...(editing ? { id: editing.id } : {}),
         name: form.name.trim(),
         enabled: editing ? editing.enabled : true,
         ...base,
       });
-      toast.success(editing ? "已保存" : "已添加 MCP 服务器");
+      if (res?.warning) {
+        // 保存成功了但连接失败：说清楚「已保存 + 为什么连不上」，别只弹成功。
+        toast.error(res.warning, { duration: 10000 });
+      } else {
+        toast.success(editing ? "已保存" : "已添加 MCP 服务器");
+      }
       if (!editing) setOpen(false);
       load();
     } catch (e) {

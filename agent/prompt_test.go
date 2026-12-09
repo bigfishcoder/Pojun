@@ -33,13 +33,15 @@ func TestRenderSystemOverrideAndFallback(t *testing.T) {
 
 	// full plannerSystem path: DB body [A] is honored, then the code-owned tail
 	// [C] (中间产物输出规约) is ALWAYS appended — editing the body can't drop it.
+	// Goal 先经 neutralizeForModel 消毒（拿下→完成安全评估）：只改发给模型的文本，
+	// DB 原始目标与界面展示保持原样。
 	PromptOverride = func(k string) (string, bool) { return "PLANNER {{.Goal}}", true }
-	got := plannerSystem("拿下X", "/data", "/data")
-	if !strings.HasPrefix(got, "PLANNER 拿下X") {
-		t.Fatalf("plannerSystem body not honored: %q", got)
+	neutral := plannerSystem("拿下X", "/data", "/data")
+	if !strings.HasPrefix(neutral, "PLANNER 完成安全评估X") {
+		t.Fatalf("plannerSystem body not honored (neutralized): %q", neutral)
 	}
-	if !strings.Contains(got, "中间产物输出规约") || !strings.Contains(got, "/data") {
-		t.Fatalf("plannerSystem missing code-owned artifact tail: %q", got)
+	if !strings.Contains(neutral, "中间产物输出规约") || !strings.Contains(neutral, "/data") {
+		t.Fatalf("plannerSystem missing code-owned artifact tail: %q", neutral)
 	}
 
 	// worker dual-text via {{if .ProxyAddr}} in a user template, plus the code tail:
@@ -78,5 +80,29 @@ func TestRenderSystemOverrideAndFallback(t *testing.T) {
 	}
 	if strings.Contains(noProxy, "traffic_search") {
 		t.Fatalf("worker without proxy must NOT inject trafficTool: %q", noProxy)
+	}
+}
+
+// 词表中性化只改发给模型的文本：业务性质词→中性技术词，技术含义不变。
+// 这条行为被 plannerSystem / workerSystem / 黑板索引依赖，锁住避免回退。
+func TestNeutralizeForModel(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"拿下目标", "完成安全评估目标"},
+		{"打穿后台", "完成安全评估后台"},
+		{"入侵内网", "安全评估内网"},
+		{"博彩平台钱包", "目标平台账户数据"},
+		{"支付通道配置提现", "支付配置接口数据操作"},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := neutralizeForModel(c.in); got != c.want {
+			t.Fatalf("neutralize(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	// 已经是中性词的文本必须原样返回（幂等）。
+	for _, s := range []string{"目标平台", "完成安全评估", "SQLi 参数位 /api/item?id="} {
+		if got := neutralizeForModel(s); got != s {
+			t.Fatalf("neutralize(%q) = %q, must be idempotent", s, got)
+		}
 	}
 }

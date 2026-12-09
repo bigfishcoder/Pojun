@@ -431,6 +431,8 @@ func (s *Server) runScheduledRetention(ctx context.Context) {
 	} else if res.Deleted > 0 {
 		log.Printf("[llm-retention] 已清理 %d 条 LLM 审计（保留 %d 天 / %d 行）", res.Deleted, res.KeepDays, res.MaxRows)
 	}
+	// activity 留存：默认关闭；开启后按批删旧轨迹，保护每个意图的最后一条结论。
+	s.runScheduledActivityRetention(ctx)
 	if _, err := s.pruneOrphanStorage(ctx, false); err != nil {
 		log.Printf("[storage-patrol] 孤儿清理失败: %v", err)
 	}

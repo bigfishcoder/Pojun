@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	actool "github.com/Autumn-27/norma/tool"
@@ -55,17 +56,22 @@ func sanitizeScriptName(name string) string {
 func (t *ToolSet) saveScript() actool.CoreTool {
 	return writeTool("save_script",
 		"把脚本/PoC 写到任务级共享目录（tasks/<id>/shared/scripts），后续意图可直接 run_script 复用。"+
-			"适合：登录脚本、签名/加密还原、批量探测、利用 PoC、数据解析。脚本原文会落盘并返回路径。",
+			"适合：登录脚本、签名/加密还原、批量探测、利用 PoC、数据解析。脚本原文会落盘并返回路径。"+
+			"写之前先 list_scripts 查已有脚本；purpose/params 会进脚本台账，让后续意图知道它能干什么、怎么传参。",
 		obj(map[string]any{
 			"name":    str("文件名（字母数字-_.; 无扩展名时按 lang 自动补 .sh/.py）"),
 			"content": str("脚本正文（≤256KB）。可含占位符；不要把凭据硬编码进脚本"),
 			"lang":    str("bash|python，默认 bash"),
+			"purpose": str("脚本用途（一句话：它解决什么问题、什么时候该复用）"),
+			"params":  str("参数说明（可选：参数名/含义/示例）"),
 		}, "name", "content"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				Name    string `json:"name"`
 				Content string `json:"content"`
 				Lang    string `json:"lang"`
+				Purpose string `json:"purpose"`
+				Params  string `json:"params"`
 			}
 			_ = json.Unmarshal(in, &a)
 			name := sanitizeScriptName(a.Name)
@@ -107,11 +113,110 @@ func (t *ToolSet) saveScript() actool.CoreTool {
 			if err := os.WriteFile(path, []byte(a.Content), 0o755); err != nil {
 				return actool.Errorf("写入脚本失败: " + err.Error()), nil
 			}
+			// 脚本台账（v6.1）：用途/参数写 sidecar，list_scripts 与黑板据此让
+			// 后续意图知道"这个脚本能干什么、怎么传参"——没有台账的脚本等于没写。
+			meta := scriptMeta{Name: name, Purpose: strings.TrimSpace(a.Purpose), Params: strings.TrimSpace(a.Params), Lang: lang}
+			if b, mErr := json.MarshalIndent(meta, "", "  "); mErr == nil {
+				_ = os.WriteFile(filepath.Join(dir, "scripts", name+".meta.json"), b, 0o644)
+			}
 			return jsonResult(map[string]any{
 				"path": path,
 				"name": name,
 				"note": "脚本已落任务共享目录，后续任意意图可用 run_script 执行；报告引用时用相对路径。",
 			})
+		})
+}
+
+// scriptMeta 是脚本台账的 sidecar（<name>.meta.json）。
+type scriptMeta struct {
+	Name    string `json:"name"`
+	Purpose string `json:"purpose"`
+	Params  string `json:"params"`
+	Lang    string `json:"lang"`
+}
+
+// readScriptMeta 读取脚本 sidecar；缺失/损坏时返回零值（脚本仍然可列）。
+func readScriptMeta(scriptsDir, name string) scriptMeta {
+	b, err := os.ReadFile(filepath.Join(scriptsDir, name+".meta.json"))
+	if err != nil {
+		return scriptMeta{}
+	}
+	var m scriptMeta
+	_ = json.Unmarshal(b, &m)
+	return m
+}
+
+// scriptInventory 列出任务共享脚本（按修改时间倒序，最多 limit 条）。
+func (t *ToolSet) scriptInventory(limit int) []map[string]any {
+	dir := t.sharedDir()
+	if dir == "" {
+		return nil
+	}
+	scriptsDir := filepath.Join(dir, "scripts")
+	entries, err := os.ReadDir(scriptsDir)
+	if err != nil {
+		return nil
+	}
+	type row struct {
+		m   map[string]any
+		mod int64
+	}
+	var rows []row
+	for _, e := range entries {
+		if e.IsDir() || strings.HasSuffix(e.Name(), ".meta.json") {
+			continue
+		}
+		info, iErr := e.Info()
+		if iErr != nil {
+			continue
+		}
+		meta := readScriptMeta(scriptsDir, e.Name())
+		rows = append(rows, row{
+			m: map[string]any{
+				"name": e.Name(), "purpose": meta.Purpose, "params": meta.Params,
+				"updated_at": info.ModTime().Format("2006-01-02 15:04"),
+			},
+			mod: info.ModTime().Unix(),
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].mod > rows[j].mod })
+	out := make([]map[string]any, 0, len(rows))
+	for i, r := range rows {
+		if limit > 0 && i >= limit {
+			break
+		}
+		out = append(out, r.m)
+	}
+	return out
+}
+
+// listScripts 只读列出脚本台账。
+func (t *ToolSet) listScripts() actool.CoreTool {
+	return readTool("list_scripts",
+		"列出本任务共享脚本库（name/purpose/params/更新时间）。写新脚本前先查——已有可复用的直接 run_script，不要重复造轮子。",
+		obj(map[string]any{
+			"limit": intp("返回条数上限（默认 30，最大 100）"),
+		}),
+		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				Limit int `json:"limit"`
+			}
+			_ = json.Unmarshal(in, &a)
+			limit := a.Limit
+			if limit <= 0 {
+				limit = 30
+			}
+			if limit > 100 {
+				limit = 100
+			}
+			inv := t.scriptInventory(limit)
+			if len(inv) == 0 {
+				return jsonResult(map[string]any{
+					"scripts": []any{},
+					"note":    "脚本库为空；写脚本时用 save_script 带 purpose/params，后续意图就能检索复用。",
+				})
+			}
+			return jsonResult(map[string]any{"scripts": inv})
 		})
 }
 

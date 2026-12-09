@@ -319,6 +319,10 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 工具参数续片合并（v6.5）：非标准中转会把一条 tool call 的 arguments 拆成
+	// N 个 chunk、每个 chunk 重发一次无 ID 的 tool_use_start；不合并就会被 harness
+	// 当成 N 次独立工具执行（任务 2：134 个碎片全报 invalid JSON）。
+	prov = MergeAnonToolStarts(prov)
 	// 误拒答自愈：包装后只改「重试请求的授权说明」，不改意图与工具权限。
 	prov = GuardRefusal(prov)
 	// 视觉守卫放在最外层：不支持的模型永远收不到图片；支持的模型单轮限量。

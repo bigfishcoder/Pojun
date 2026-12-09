@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chu0119/pojun/traffic"
 )
@@ -131,5 +132,37 @@ func TestProxyLoopsToRecorder(t *testing.T) {
 	}
 	if s.proxyLoopsToRecorder("http://127.0.0.1:9") {
 		t.Fatal("unrelated proxy must not be flagged as loop")
+	}
+}
+
+// EgressHardBlocked 只在「严格出口 + 池已配置 + 池内 0 可用」时为真：引擎据此
+// 跳过规划/派工轮，避免任务 3 那种「出口已熔断还烧 44M token」的空转。
+func TestEgressHardBlockedOnlyWhenStrictPoolAllDown(t *testing.T) {
+	tr, err := traffic.Open(t.TempDir(), "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("traffic unavailable (%v)", err)
+	}
+	t.Cleanup(func() { tr.Close() })
+	m := &Manager{trafficOn: true, traffic: tr}
+
+	if m.EgressHardBlocked() {
+		t.Fatal("no pool configured: direct/global path, must not report hard block")
+	}
+
+	dead := "http://127.0.0.1:1"
+	if err := tr.SetProxyPool([]traffic.PoolEntry{{URL: dead, Name: "dead", Enabled: true, Weight: 1}}, "round_robin"); err != nil {
+		t.Fatalf("SetProxyPool: %v", err)
+	}
+	if m.EgressHardBlocked() {
+		t.Fatal("non-strict egress: fallback allowed, must not report hard block")
+	}
+
+	tr.SetStrictEgress(true)
+	if m.EgressHardBlocked() {
+		t.Fatal("upstream still usable: must not report hard block")
+	}
+	tr.ProxyPoolMarkBad(dead, time.Hour)
+	if !m.EgressHardBlocked() {
+		t.Fatal("strict + configured pool + 0 available should report hard block")
 	}
 }

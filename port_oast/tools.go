@@ -48,7 +48,7 @@ func (o *OAST) TokenTool(taskIDOf TaskIDResolver) actool.CoreTool {
 		Permissions: allow,
 		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			if o == nil || o.store == nil {
-				return actool.Errorf("带外回调检测未启用（服务端未初始化 oast 监听器）；请先在 config.json 的 oast 段开启并重启"), nil
+				return actool.Errorf("带外回调检测未启用（服务端未初始化 oast 监听器）；请开启后重启：config.json 的 oast.enabled=true，或容器环境变量 POJUN_OAST_ENABLED=1（可配 POJUN_OAST_EXTERNAL_BASE 指向公网回连入口）"), nil
 			}
 			var a struct {
 				Label      string `json:"label"`
@@ -99,7 +99,7 @@ func (o *OAST) PollTool(taskIDOf TaskIDResolver) actool.CoreTool {
 		Permissions: allow,
 		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			if o == nil || o.store == nil {
-				return actool.Errorf("带外回调检测未启用（服务端未初始化 oast 监听器）"), nil
+				return actool.Errorf("带外回调检测未启用（服务端未初始化 oast 监听器）；开启方式同 oast_token（POJUN_OAST_ENABLED=1 或 config.json 的 oast.enabled）"), nil
 			}
 			var a struct {
 				Token   string `json:"token"`

@@ -168,7 +168,7 @@ func TestHTTPProbeUserAgentCommand(t *testing.T) {
 			t.Fatalf("脚本应含 %q", want)
 		}
 	}
-	if bash, lookErr := exec.LookPath("bash"); lookErr == nil {
+	if bash, lookErr := exec.LookPath("bash"); lookErr == nil && bashUsableForWindowsPaths() {
 		if out, runErr := exec.Command(bash, "-n", filepath.Join(dir, probeScriptName)).CombinedOutput(); runErr != nil {
 			t.Fatalf("脚本语法检查失败: %v\n%s", runErr, out)
 		}
@@ -195,6 +195,7 @@ func TestHTTPProbeUserAgentPassesSingleArgv(t *testing.T) {
 	if err != nil {
 		t.Skip("未找到 bash")
 	}
+	requireBashForWindowsPaths(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {

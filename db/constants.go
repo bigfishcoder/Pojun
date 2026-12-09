@@ -11,6 +11,10 @@ const (
 	KindDigest     = "digest"      // a compressed fold of cold intents/facts (cold-digest-spec §1); lossless — members kept, restorable by id
 	KindAttackNode = "attack_node" // 攻击树节点：一条带 AND/OR 前置、tier 定价与 ROI 的作战假设
 	KindPrimitive  = "primitive"   // 能力原语：可组合进多跳杀链的弹药（凭据/Token/SSRF/LFI/逆向规范/OAST 回调…）
+	// KindTechnique（v6.1 方法层）：可迁移的技术手法——适用条件 + 步骤 + 载荷模板 +
+	// 成功信号。与 playbook 的区别：playbook 是某目标的完整攻击链，technique 是
+	// 跨目标可复用的单步方法（如 jwt-alg-none、actuator-heapdump）。
+	KindTechnique = "technique"
 )
 
 // 攻击树节点状态（kind='attack_node'）。语义：
@@ -68,4 +72,7 @@ const (
 	RelEnables    = "enables"    // primitive --enables--> attack_node / attack_node --enables--> attack_node（解锁下一跳）
 	RelAmmunition = "ammunition" // fact/finding --ammunition--> primitive（这条素材构成了该原语）
 	RelRefutes    = "refutes"    // fact/intent --refutes--> attack_node（反证：这条攻击树假设被证伪）
+	// RelChallenges（v6.1 目标反证）：fact/finding/attack_node --challenges--> goal
+	// （这条证据构成对目标定义的反证，交给人类裁决）。
+	RelChallenges = "challenges"
 )

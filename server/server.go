@@ -1168,6 +1168,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/traffic/all", s.deleteAllTraffic)
 	mux.HandleFunc("GET /api/traffic/retention", s.getTrafficRetention)
 	mux.HandleFunc("POST /api/traffic/retention", s.runTrafficRetentionHandler)
+	mux.HandleFunc("GET /api/storage/activity-retention", s.getActivityRetention)
+	mux.HandleFunc("POST /api/storage/activity-retention", s.runActivityRetentionHandler)
 	mux.HandleFunc("GET /api/cleanup/jobs", s.listCleanupJobs)
 	mux.HandleFunc("POST /api/cleanup/jobs/{id}/retry", s.retryCleanupJob)
 	mux.HandleFunc("GET /api/traffic/exchange", s.getTrafficExchange)
@@ -4036,6 +4038,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"traffic_evidence_max_gb":       s.trafficEvidenceMaxGB(),
 		"storage_llm_keep_days":         s.llmKeepDays(),
 		"storage_llm_max_rows":          s.llmMaxRows(),
+		"activity_retention_days":       s.activityRetentionDays(),
 		"agent_traffic_binding":         s.m.pg.GetBool(settingAgentTrafficBinding, false),
 		"llm_record":                    s.m.LLMRecordEnabled(),
 		"llm_record_body_mode":          s.m.LLMRecordBodyMode(),
@@ -4059,7 +4062,9 @@ func (s *Server) settingsPayload() map[string]any {
 		"compaction_max_members":     s.m.CompactionMaxMembers(),
 		// B10:压缩器钉住的 LLM 配置 id。0=跟随规划器(历史行为);>0=压缩调用永远
 		// 跑在指定配置上(不参与任务链轮转)。对之后启动的任务/运行中任务的下一轮生效。
-		"compactor_profile_id":     s.m.CompactorProfileID(),
+		"compactor_profile_id": s.m.CompactorProfileID(),
+		// 高级模型咨询（consult_model）钉住的 LLM 配置 id。0=回退全局默认配置。
+		"sparring_profile_id":      s.m.SparringProfileID(),
 		"task_concurrency_enabled": concOn,    // 任务并发上限开关(默认关)
 		"task_concurrency_limit":   concLimit, // 同时运行任务上限(开启后默认5)
 		// 任务自动收尾（v0.5.0）：连续无新增 / 覆盖率达标 / 最大规划轮数。
@@ -4160,13 +4165,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		TrafficMode          *string `json:"traffic_mode"` // off/evidence/full
 		TrafficRetentionDays *int    `json:"traffic_retention_days"`
 		// 证据模式短窗口与容量上限；LLM 审计留存（0=关闭）。
-		TrafficEvidenceHours *int    `json:"traffic_evidence_window_hours"`
-		TrafficEvidenceMaxGB *int    `json:"traffic_evidence_max_gb"`
-		StorageLLMKeepDays   *int    `json:"storage_llm_keep_days"`
-		StorageLLMMaxRows    *int    `json:"storage_llm_max_rows"`
-		AgentTrafficBinding  *bool   `json:"agent_traffic_binding"`
-		LLMRecord            *bool   `json:"llm_record"` // LLM 录制开关（默认关）；即时生效，无需重建 agent
-		LLMRecordBodyMode    *string `json:"llm_record_body_mode"`
+		TrafficEvidenceHours  *int    `json:"traffic_evidence_window_hours"`
+		TrafficEvidenceMaxGB  *int    `json:"traffic_evidence_max_gb"`
+		StorageLLMKeepDays    *int    `json:"storage_llm_keep_days"`
+		StorageLLMMaxRows     *int    `json:"storage_llm_max_rows"`
+		ActivityRetentionDays *int    `json:"activity_retention_days"`
+		AgentTrafficBinding   *bool   `json:"agent_traffic_binding"`
+		LLMRecord             *bool   `json:"llm_record"` // LLM 录制开关（默认关）；即时生效，无需重建 agent
+		LLMRecordBodyMode     *string `json:"llm_record_body_mode"`
 		// Web search. WebSearchEnabled/Backend toggle the tool + backend; BraveKey/TavilyKey
 		// are optional — omit (null) to leave a stored key untouched, send "" to clear.
 		WebSearchEnabled *bool   `json:"web_search_enabled"`
@@ -4189,6 +4195,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// B10:压缩器钉住的 LLM 配置 id。null=不改；<=0=清空(恢复跟随规划器)；
 		// >0=钉住该 id。生效时机：对运行中任务的下一轮(重建 bundle)与之后的新任务。
 		CompactorProfile *int64 `json:"compactor_profile_id"`
+		// 高级模型咨询（consult_model）钉住的 LLM 配置 id。null=不改；<=0=清空（回退
+		// 全局默认配置）；>0=钉住该 id。consultModel 每次调用都实时读设置，保存即生效。
+		SparringProfile *int64 `json:"sparring_profile_id"`
 		// 任务并发上限:同时「运行中」的任务数上限。关闭=不限;开启后新建任务超限则排队,有空位自动启动。
 		ConcurrencyEnabled *bool `json:"task_concurrency_enabled"`
 		ConcurrencyLimit   *int  `json:"task_concurrency_limit"`
@@ -4348,6 +4357,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		// bundle 按 task 缓存，重建才会带上新 pin；重建是安全的（agent 是无状态组装器）。
 		s.invalidateTaskAgents()
+	}
+	if req.SparringProfile != nil {
+		// 与 compactor 不同，consult_model 每次调用都由 consultModel 实时读
+		// SparringProfileID()，不需要重建 task agent。
+		if err := s.m.SetSparringProfileID(*req.SparringProfile); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 	}
 	if req.ConcurrencyEnabled != nil || req.ConcurrencyLimit != nil {
 		// 部分 PUT:未给的字段用当前值兜底,避免只改一个把另一个重置。
@@ -4737,6 +4754,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		{settingTrafficEvidenceMaxGB, req.TrafficEvidenceMaxGB, maxTrafficEvidenceMaxGB, "traffic_evidence_max_gb"},
 		{settingStorageLLMKeepDays, req.StorageLLMKeepDays, maxStorageLLMKeepDays, "storage_llm_keep_days"},
 		{settingStorageLLMMaxRows, req.StorageLLMMaxRows, maxStorageLLMMaxRows, "storage_llm_max_rows"},
+		{settingActivityRetentionDays, req.ActivityRetentionDays, maxActivityRetentionDays, "activity_retention_days"},
 	} {
 		if item.value == nil {
 			continue

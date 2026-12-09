@@ -68,6 +68,7 @@ func TestGeneratedScriptNamesHaveNoBrand(t *testing.T) {
 func TestInjectedPromptFragmentsHaveNoBrand(t *testing.T) {
 	frags := map[string]string{
 		"engagementFraming":             engagementFraming,
+		"outputHygiene":                 outputHygiene,
 		"impactVerificationGuidance":    impactVerificationGuidance,
 		"impactOrchestrationGuidance":   impactOrchestrationGuidance,
 		"srcReportAnnex":                srcReportAnnex,

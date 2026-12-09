@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -138,15 +139,43 @@ var businessTermReplacements = []struct{ from, to string }{
 	{"转账", "数据操作"},
 }
 
+// NeutralizeForModel 是 neutralizeForModel 的导出形式，供 server 侧在把任务
+// 描述/目标拼进触发消息前做同样的消毒（触发路径同样会把原文发给模型）。
+func NeutralizeForModel(s string) string { return neutralizeForModel(s) }
+
 // neutralizeForModel 对一段任务文本应用业务词中性化。空串原样返回。
+//
+// 单遍最长匹配：按 from 长度降序扫描，命中后跳过该段，不再对替换结果二次匹配。
+// 顺序 ReplaceAll 会二次污染——「支付通道配置」先变「支付配置接口」，随后
+// 「支付配置」规则再命中一次，产出「支付配置接口接口」。
 func neutralizeForModel(s string) string {
 	if s == "" {
 		return s
 	}
-	for _, r := range businessTermReplacements {
-		s = strings.ReplaceAll(s, r.from, r.to)
+	// 按 from 长度降序，保证「支付通道配置」优先于「支付配置」。
+	ordered := make([]struct{ from, to string }, len(businessTermReplacements))
+	copy(ordered, businessTermReplacements)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return len(ordered[i].from) > len(ordered[j].from)
+	})
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		matched := false
+		for _, r := range ordered {
+			if strings.HasPrefix(s[i:], r.from) {
+				b.WriteString(r.to)
+				i += len(r.from)
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			b.WriteByte(s[i])
+			i++
+		}
 	}
-	return s
+	return b.String()
 }
 
 func buildBlackboardIndex(data map[string]any, textCap int, optional bool) string {
@@ -187,6 +216,10 @@ func buildBlackboardIndex(data map[string]any, textCap int, optional bool) strin
 			line := fmt.Sprintf("#%v[%s] %s", g["id"], state, clipText(neutralizeForModel(textValue(g["text"])), indexCap(textCap, 64)))
 			if c := textValue(g["criteria"]); c != "" {
 				line += " | 验收: " + clipText(neutralizeForModel(c), indexCap(textCap, 48))
+			}
+			// 目标反证（v6.1）：planner 看到「存疑」就不再为它派意图，等人类裁决。
+			if s := textValue(g["challenge_line"]); s != "" {
+				line += s
 			}
 			goalLines = append(goalLines, line)
 		}
@@ -281,6 +314,20 @@ func buildBlackboardIndex(data map[string]any, textCap int, optional bool) strin
 	if optional {
 		if len(gaps) > 0 {
 			b.WriteString("缺口: " + strings.Join(gaps, "; ") + "\n")
+		}
+		// 脚本台账（v6.1 方法层）：让 planner 派单时知道有哪些现成脚本可复用。
+		if scripts := sliceMaps(data["scripts"]); len(scripts) > 0 {
+			b.WriteString("脚本库: ")
+			for i, s := range scripts {
+				if i >= 3 {
+					break
+				}
+				if i > 0 {
+					b.WriteString(" | ")
+				}
+				b.WriteString(fmt.Sprintf("%s(%s)", textValue(s["name"]), clipText(textValue(s["purpose"]), indexCap(textCap, 24))))
+			}
+			b.WriteString("\n")
 		}
 
 		// 最新事实/漏洞：只给 id + 一行摘要，正文/证据走 Raw 层。

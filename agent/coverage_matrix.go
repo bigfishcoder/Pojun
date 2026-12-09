@@ -181,6 +181,7 @@ func BuildCoverageMatrix(assets []db.CoverageAsset, intents []db.CoverageIntentR
 				cellMap[cellKey(a.Type, dim)] = agg
 			}
 			agg.total++
+			covered := true
 			switch {
 			case findingDims[dim]:
 				agg.finding++
@@ -190,13 +191,23 @@ func BuildCoverageMatrix(assets []db.CoverageAsset, intents []db.CoverageIntentR
 				agg.open++
 			case intentDims[dim] == "zero_yield":
 				agg.zeroYield++
+			case intentDims[dim] == "done" && dim == dimPayment:
+				// 资金面特判：意图跑完并写回 fact 不等于「钱的面验证过」。
+				// 实测一种典型遮蔽：意图做了枚举/回调探测、yields>0，维度因
+				// summary 含「订单/金额」被判成 payment，覆盖矩阵据此记 done，
+				// 引擎就不再提示资金缺口——而全程没有一条写请求。资金面只有
+				// finding（明确验证出的资金缺陷）才算覆盖，否则留在缺口里，
+				// 让 planner 继续派真正的写验证。
+				agg.untested++
+				covered = false
 			case intentDims[dim] == "done":
 				agg.done++
 			default:
 				agg.untested++
-				if dim != dimOther && len(untestedSamples[cellKey(a.Type, dim)]) < 3 {
-					untestedSamples[cellKey(a.Type, dim)] = append(untestedSamples[cellKey(a.Type, dim)], a.Label)
-				}
+				covered = false
+			}
+			if !covered && dim != dimOther && len(untestedSamples[cellKey(a.Type, dim)]) < 3 {
+				untestedSamples[cellKey(a.Type, dim)] = append(untestedSamples[cellKey(a.Type, dim)], a.Label)
 			}
 		}
 	}

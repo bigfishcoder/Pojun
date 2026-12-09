@@ -375,7 +375,9 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					continue
 				}
 				results = append(results, result{Index: i, ID: id, Type: typ})
+				t.writesMu.Lock()
 				t.writes.Assets++
+				t.writesMu.Unlock()
 				t.anchorOwner(id)
 				if taskID > 0 {
 					var sourceNodeID *int64
@@ -712,6 +714,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// list_findings 保留：报漏洞前先查本任务已确认漏洞，避免重复上报同一漏洞。
 		t.listFindings(),
 		t.addFinding(), t.recordFact(),
+		// register_technique（v6.1 方法层）：worker 是成功利用的第一现场，把可迁移
+		// 手法抽象成"适用条件+步骤+成功信号"登记进图，后续同类问题直接复用。
+		t.registerTechnique(),
 		// register_primitive（v5 作战层）：worker 是最先接触凭据/内网/逆向成果的人，
 		// 必须能当场把"下一跳能力"沉淀成原语，而不是埋在 fact 文本里等 planner 偶然读到。
 		t.registerPrimitive(),
@@ -755,6 +760,12 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// pivot_recon：立足点被动侦察解析（网卡/路由/邻居/hosts/netstat → 拓扑 +
 		// 高价值推断）。与 bash 配合用：先跑命令拿原文，再解析。
 		t.pivotRecon(),
+		// origin_unmask：源站回溯判定（CDN/WAF 识别 + 源站候选 + 验证命令）。
+		// 子域枚举/证书/历史 DNS 的原文由 bash 或既有工具取，这里只做判定。
+		t.originUnmask(),
+		// priv_escalation_plan：落地后的提权/横向判定（sudo/SUID/caps/docker.sock/
+		// cron/内核 + SSH 私钥与配置凭据），输出按可靠度排序的可执行路径。
+		t.privEscalationPlan(),
 		// http_probe（v0.4.27）：批量探活领域工具——替代逐条手写 curl（任务 5 实测
 		// Bash 占 tool_use 57%、curl 2750 次），一次往返拿整批紧凑摘要。
 		t.httpProbe(),
@@ -787,6 +798,8 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.jobStart(), t.jobStatus(), t.jobOutput(), t.jobStop(),
 		// 任务级共享脚本（红队版 v0.7.0 下放）：登录脚本/PoC 跨意图复用。
 		t.saveScript(), t.runScript(),
+		// 方法层（v6.1）：脚本台账 + 可迁移手法检索——先查已有，再决定写新的。
+		t.listScripts(), t.searchTechniques(),
 		// diff_responses：对比两个响应的结构性差异（越权/可枚举/状态机三类的共同基础）。
 		t.diffResponses(),
 		// api_contract：读目标暴露的 API 契约文件，拿到比爬虫更准的接口清单。
@@ -819,6 +832,10 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		// asset management (handlers guard nil store internally)
 		t.insertAssets(), t.addCompanyScope(), t.listAssets(),
 		t.addFinding(), t.recordFact(),
+		// abandon_goal（v6.2）：主 Agent 也能自主裁决「技术不可达」的目标；
+		// challenge_goal（v6.1）：缺人类资源时提交反证；
+		// register_technique：人在环路上也可把成功手法沉淀成可复用方法。
+		t.abandonGoal(), t.challengeGoal(), t.registerTechnique(),
 		// audit_finding（v0.4.102）：独立只读复核 finding 证据，不依赖产出它的 worker。
 		t.auditFindingTool(),
 		t.addTaskScope(),
@@ -850,6 +867,10 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.wsGenerate(), t.wsSave(), t.wsExec(), t.wsReadFile(), t.wsWriteFile(), t.wsProbe(), t.wsList(),
 		// pivot_recon：人在环路上也能把一段命令输出解析成拓扑。
 		t.pivotRecon(),
+		// origin_unmask：人在环路上也能算源站候选。
+		t.originUnmask(),
+		// priv_escalation_plan：人在环路上也能判提权路径。
+		t.privEscalationPlan(),
 		// auth_request：用资产上已登记的凭据组装带认证的请求（横向/越权验证的前提）。
 		t.authRequest(),
 		t.httpRequest(), t.sessionLogin(),
@@ -860,6 +881,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.searchRecentCritical(),
 		// search_experience（v0.4.103）：按需检索终态经验与跨任务 playbook。
 		t.searchExperience(),
+		// 方法层（v6.1）：可迁移手法检索 + 脚本台账。
+		t.searchTechniques(), t.listScripts(),
 		// kb_search / kb_get / kb_mark_used：跨任务实战知识库（内置/人工采纳的条目）。
 		t.kbSearch(), t.kbGet(), t.kbMarkUsed(),
 	}

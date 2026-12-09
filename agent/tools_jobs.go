@@ -75,15 +75,18 @@ func (t *ToolSet) jobsDir() string {
 	return j
 }
 
+// sanitizeJobName 清洗作业名：允许字母/数字/-/_/.（作业名会拼成 <name>.sh/.log/.rc/.json
+// 文件名，点号本身不构成路径穿越，目标 IP/域名类命名如 nmap-full-1.2.3.4 需要它）。
+// 仍拒绝路径分隔符；含 ".." 的名字一律判非法，避免任何相对路径语义。
 func sanitizeJobName(name string) string {
 	clean := strings.Map(func(r rune) rune {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
 			return r
 		}
 		return -1
 	}, strings.TrimSpace(name))
-	if clean == "" || len(clean) > 64 {
+	if clean == "" || len(clean) > 64 || strings.Contains(clean, "..") {
 		return ""
 	}
 	return clean
@@ -148,7 +151,7 @@ func (t *ToolSet) jobStart() actool.CoreTool {
 			"资源自适应开启时受全局/单任务后台作业上限约束，超限会排队；不要把长任务拆成一堆并行作业。\n"+
 			"注意：启动后不要立刻反复 job_output 空转——先去做别的，隔一段时间或换意图再看。",
 		obj(map[string]any{
-			"name":    str("作业名（字母数字-_，同名会覆盖旧作业）"),
+			"name":    str("作业名（字母数字-_.，同名会覆盖旧作业）"),
 			"command": str("要执行的 bash 命令（工作目录为任务 shared 目录）"),
 			"env":     str("额外环境变量，'K=V&K2=V2'（可选）"),
 		}, "name", "command"),
@@ -161,7 +164,7 @@ func (t *ToolSet) jobStart() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			name := sanitizeJobName(a.Name)
 			if name == "" || name != strings.TrimSpace(a.Name) {
-				return actool.Errorf("name 非法：只允许字母/数字/-/_（不能含路径分隔符或点）"), nil
+				return actool.Errorf("name 非法：只允许字母/数字/-/_/.（不能含路径分隔符或 ..）"), nil
 			}
 			if strings.TrimSpace(a.Command) == "" {
 				return actool.Errorf("command 不能为空"), nil

@@ -428,6 +428,8 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 				downgradedProv, thinkingDowngraded = nil, false
 			}
 			committed := false
+			toolStarted := false
+			var toolBuf strings.Builder
 			var pending []llm.StreamEvent
 			var streamErr error
 			retries, backoffOf := sameProviderRetryPolicy(selection.retry)
@@ -436,6 +438,8 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 			// ctx 取消、或确定性/额度错误则跳出,交给下方原有的透传/故障转移逻辑。
 			for attempt := 0; ; attempt++ {
 				committed = false
+				toolStarted = false
+				toolBuf.Reset()
 				pending = nil
 				streamErr = nil
 				prov := selection.provider
@@ -447,22 +451,43 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 						streamErr = err
 						break
 					}
-					if !committed && !streamEventCommitsOutput(event) {
-						pending = append(pending, event)
+					if committed {
+						if !yield(event, nil) {
+							return
+						}
 						continue
 					}
-					if !committed {
-						for _, buffered := range pending {
-							if !yield(buffered, nil) {
-								return
-							}
+					// 未 committed：先缓冲，判断这个事件是否让输出变得不可安全重放。
+					switch event.Type {
+					case llm.SEToolUseStart:
+						// 工具调用开始：参数还没到，harness 不会执行；断流时重放安全。
+						toolStarted = true
+						toolBuf.Reset()
+						pending = append(pending, event)
+						continue
+					case llm.SEToolInputJSON:
+						// 参数增量：累积到完整 JSON 才算「已交付」。碎片被 harness
+						// 当成完整参数执行会报 invalid JSON，并触发模型死循环重试
+						// （任务 2，2026-12-09：add_intent 参数被拆成 /me、3000/api/admin…）。
+						toolBuf.WriteString(event.Text)
+						pending = append(pending, event)
+						if !json.Valid([]byte(toolBuf.String())) {
+							continue
 						}
-						pending = nil
-						committed = true
+					default:
+						if !streamEventCommitsOutput(event) {
+							pending = append(pending, event)
+							continue
+						}
+						pending = append(pending, event)
 					}
-					if !yield(event, nil) {
-						return
+					for _, buffered := range pending {
+						if !yield(buffered, nil) {
+							return
+						}
 					}
+					pending = nil
+					committed = true
 				}
 				// 模型拒收 thinking 参数（adaptive thinking 模型不接受
 				// thinking.type=disabled）→ 换一个不发 thinking 的 provider 重试一次。
@@ -514,9 +539,13 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 			// bundle was still in use. Agent/global fallback errors follow the legacy
 			// behavior and never mutate task failover state.
 			if selection.profileID == 0 || !isQuotaExhaustedError(streamErr) {
-				for _, buffered := range pending {
-					if !yield(buffered, nil) {
-						return
+				// 未 committed 的缓冲（含不完整的工具参数）一律丢弃：把碎片交给
+				// harness 会被当成完整参数执行，报 invalid JSON 并触发模型死循环。
+				if committed {
+					for _, buffered := range pending {
+						if !yield(buffered, nil) {
+							return
+						}
 					}
 				}
 				yield(llm.StreamEvent{}, streamErr)
@@ -525,7 +554,7 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 			transition, markErr := hooks.exhaust(selection, streamErr)
 			if markErr != nil {
 				cause := fmt.Errorf("mark profile quota exhausted after %v: %w", streamErr, markErr)
-				if committed {
+				if committed || toolStarted {
 					// Output may already have driven tool execution. Report the persistence
 					// failure, but classify it as router-handled so the worker does not
 					// replay the entire intent and duplicate those side effects.
@@ -538,7 +567,7 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 			if transition.Advanced && !transition.Stale && hooks.transition != nil {
 				hooks.transition(selection, transition, streamErr)
 			}
-			if committed || (!transition.Stale && transition.NextProfileID == nil) {
+			if committed || toolStarted || (!transition.Stale && transition.NextProfileID == nil) {
 				yield(llm.StreamEvent{}, &taskLLMError{taskID: taskID, chainExhausted: transition.ChainExhausted, cause: streamErr})
 				return
 			}
@@ -550,11 +579,14 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 
 func streamEventCommitsOutput(event llm.StreamEvent) bool {
 	// v0.4.96（内部版 v0.9.50）：SEThinkingDelta 不算已提交——思考增量丢失可
-	// 重生成，重放无害；正文/工具调用才算提交，thinking 后断流仍可安全重放。
+	// 重生成，重放无害；正文才算提交，thinking 后断流仍可安全重放。
+	// v6.2：SEToolUseStart / SEToolInputJSON 也不算——工具参数完整（json.Valid）
+	// 才算已交付，由 streamTaskLLM 的 toolBuf 判断；断流时丢弃不完整参数并重放
+	// 是安全的（harness 还没执行工具）。
 	switch event.Type {
-	case llm.SETextDelta, llm.SEToolInputJSON:
+	case llm.SETextDelta:
 		return event.Text != ""
-	case llm.SEToolUseStart, llm.SEMessageDelta, llm.SEMessageStop:
+	case llm.SEMessageDelta, llm.SEMessageStop:
 		return true
 	default:
 		return false
@@ -853,7 +885,14 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	}
 	wk.SetTaskAuthBlock(authBlock)
 	wk.SetTaskCredentialResolver(s)
-	pl := agent.NewPlanner(plannerRuntime, "task-router", s.m.dir, tx, plannerRuntime.CompactionWindow(), s.agentMaxTurns("planner"))
+	// planner 单轮默认给 60 回合软上限：实测单次唤醒可产生数百次工具调用，
+	// 其中大量是重复读同一 node/fact，规划 ROI 被读图吃掉。DB 显式配非 0
+	// 值可覆盖；0 视为未配置，落到这里的默认。
+	plannerMaxTurns := s.agentMaxTurns("planner")
+	if plannerMaxTurns == 0 {
+		plannerMaxTurns = 60
+	}
+	pl := agent.NewPlanner(plannerRuntime, "task-router", s.m.dir, tx, plannerRuntime.CompactionWindow(), plannerMaxTurns)
 	pl.SetProfilePromptResolver(func() agent.ProfilePrompt { return s.profilePromptForTaskRole(t, "planner") })
 	pl.SetScopeFlags(scopeGuard, scopeInherit, notifyDedup)
 	pl.SetProgramProfile(programProfile)
@@ -871,6 +910,10 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	// planner 看到 blocked/error 计数与被拦命令后可换打法，v0.3.88 体检 N5）。
 	// t.Guard 在 manager.go 建任务时必然创建。
 	pl.SetAttributions(t.Guard.AttributionStats)
+	// 高级模型咨询（v6.4）：第二个模型做 review 评审 / discuss 讨论。没配
+	// sparring_profile_id 时回退全局默认 profile；两者都不可用时工具返回可操作
+	// 提示，规划流程不受影响。
+	pl.SetConsultModel(s.consultModel)
 	plProxy, plCA := s.m.ProxyAddr(), s.m.ProxyCACert()
 	pl.SetProxy(plProxy, plCA)
 	pl.SetWebSearch(s.webSearchFor("planner"))

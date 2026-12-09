@@ -140,6 +140,24 @@ func findingSeverity(n *db.Node) string {
 	return strings.ToLower(strings.TrimSpace(p.Severity))
 }
 
+// factConfidence extracts a fact node's confidence (observed / inferred) from its
+// payload. 非能力型目标的 prove_goal 允许 fact 作证据，但只认 observed/confirmed
+// ——inferred 是「据现象推断」，不能当验收依据。
+func factConfidence(n *db.Node) string {
+	if n == nil || n.Kind != db.KindFact {
+		return ""
+	}
+	var p struct {
+		Confidence string `json:"confidence"`
+		State      string `json:"state"`
+	}
+	_ = json.Unmarshal(n.Payload, &p)
+	if c := strings.ToLower(strings.TrimSpace(p.Confidence)); c != "" {
+		return c
+	}
+	return strings.ToLower(strings.TrimSpace(p.State))
+}
+
 // capabilityEvidenceError returns a non-empty message when a capability goal is
 // being proved by evidence that cannot demonstrate the claimed capability.
 func capabilityEvidenceError(goal, evidence *db.Node) string {

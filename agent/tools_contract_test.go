@@ -460,6 +460,7 @@ func TestApiContractEndToEndWithRealServer(t *testing.T) {
 			t.Skip("找不到 shell")
 		}
 	}
+	requireBashForWindowsPaths(t)
 	run := exec.Command(sh, "-c", cmd)
 	run.Dir = dir
 	raw, err := run.CombinedOutput()
@@ -624,6 +625,7 @@ func TestApiContractUserAgentEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Skip("未找到 bash")
 	}
+	requireBashForWindowsPaths(t)
 
 	run := func(ua string) map[string]any {
 		t.Helper()

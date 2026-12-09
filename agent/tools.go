@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -121,8 +122,8 @@ type ToolSet struct {
 	// hostEnv 是「AI 环境修复」的宿主操作回调（issue #104：hostfix agent 专用）。
 	// nil = 当前进程未装配（工具给可操作错误）；构造期不解引用，seed 壳安全。
 	hostEnv *HostEnvCallbacks
-	worker           string
-	taskID           int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+	worker  string
+	taskID  int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
 	// zero value (all existing ToolSet constructions) means ENABLED — matching the
 	// DB default (true). When true: graphOverviewData drops the coverage block, the
@@ -136,6 +137,9 @@ type ToolSet struct {
 	GoalMet   bool
 	Reason    string
 	writes    WriteCounts
+	// writesMu 保护 writes：writeTool 串行执行时递增是安全的，但 Writes() 会被
+	// idleStop hook 并发读取，无锁读 struct 多字段可能读到撕裂值。
+	writesMu sync.Mutex
 	// lastMissingAssets holds the asset ids referenced by the most recent
 	// record_fact call that do NOT exist in the asset table. The tool result
 	// reports them back so the model stops reusing a fabricated id.
@@ -156,6 +160,9 @@ type ToolSet struct {
 	// intent id (engine callback, wired by the planner): the worker injects it before
 	// its next tool call and re-plans, without being killed. nil = tool unavailable.
 	steerWork func(intentID int64, msg string) error
+	// consultModel（v6.4）高级模型咨询：server 注入第二个模型做评审/讨论。
+	// nil = consult_model 工具返回「未配置」提示。
+	consultModel ConsultFunc
 	// enrich, if set, receives async auto-completion triggers (DNS resolve for a
 	// domain, HTTP probe for a site). nil = no engine enrichment.
 	enrich EnrichTrigger
@@ -245,7 +252,11 @@ func (w WriteCounts) String() string {
 // Writes reports what this run wrote back, split by node kind (so the engine can
 // tell "explored but persisted nothing" apart from a completed intent, and log an
 // honest breakdown instead of calling assets/findings "facts").
-func (t *ToolSet) Writes() WriteCounts { return t.writes }
+func (t *ToolSet) Writes() WriteCounts {
+	t.writesMu.Lock()
+	defer t.writesMu.Unlock()
+	return t.writes
+}
 
 func NewToolSet(ts *db.ExplorationStore, worker string) *ToolSet {
 	return &ToolSet{ts: ts, worker: worker}
@@ -514,6 +525,31 @@ func rawWriteTool(name, desc string, schema map[string]any, run func(context.Con
 	})
 }
 
+// httpTool 是 HTTP 执行类工具的构造器：只读/并发属性随请求方法变化。
+//
+// 为什么不能直接用 readTool：readTool 把调用一律标成 ReadOnly+Concurrent，
+// 而 http_request 接受任意 method。写请求（POST/PUT/PATCH/DELETE）如果被标成
+// 只读，调度器会把它当只读并发跑——既没有写操作的串行语义，也让 ReadOnly
+// 这个标记对上层（拦截、审阅、统计）说谎。GET/HEAD/OPTIONS 仍按只读并发。
+func httpTool(name, desc string, schema map[string]any, run func(context.Context, json.RawMessage) (actool.Result, error)) actool.CoreTool {
+	safe := func(in json.RawMessage) bool {
+		var a struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(in, &a)
+		return isSafeHTTPMethod(a.Method)
+	}
+	return actool.Build(actool.Spec{
+		Name: name, Description: desc, Schema: schema,
+		ReadOnly:    safe,
+		Concurrent:  safe,
+		Permissions: func(context.Context, json.RawMessage, acperm.Context) acperm.Decision { return acperm.Allowed() },
+		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
+			return run(ctx, in)
+		},
+	})
+}
+
 func writeTool(name, desc string, schema map[string]any, run func(context.Context, json.RawMessage) (actool.Result, error)) actool.CoreTool {
 	return actool.Build(actool.Spec{
 		Name: name, Description: desc, Schema: schema,
@@ -606,6 +642,13 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		gm := map[string]any{"id": g.ID, "state": g.State, "text": p["text"]}
 		if c, ok := p["criteria"].(string); ok && strings.TrimSpace(c) != "" {
 			gm["criteria"] = c
+		}
+		// 目标反证（v6.1）：把 challenge 摘要带进态势，planner 才知道该目标
+		// 已存疑、不再为它派意图；人类在总览修改目标后 payload 被重写，标记自动消失。
+		if ch, ok := p["challenge"].(map[string]any); ok {
+			gm["challenged"] = true
+			gm["challenge_reason"] = ch["reason"]
+			gm["challenge_line"] = formatGoalChallengeLine(g.Payload, 40)
 		}
 		gsum = append(gsum, gm)
 	}
@@ -724,6 +767,11 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		if from := factFrom[n.ID]; from > 0 {
 			m["from_intent"] = from // 本漏洞由哪个意图产生
 		}
+		// 根因类（v6）：让规划者一眼看到每个漏洞属于哪类设计缺陷，
+		// 与黑板「根因」块一起支撑同根因跨面推演。
+		if rc := textOf(fp["root_cause_class"]); rc != "" {
+			m["root_cause_class"] = rc
+		}
 		findingList = append(findingList, m)
 	}
 	out["finding_list"] = findingList
@@ -809,11 +857,14 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 					m["tested"] = cov.Tested
 					m["by_type"] = cov.ByType
 					m["note"] = "coverage资产测试覆盖度（包括接口等各种相关资产），粗略估计、仅供参考：包含当前任务与直接关联任务的 scope、事实锚点；关联 scope 只读。容器型资产/大量枚举会让它偏低，勿据此认为已测完；可用 add_task_scope 增补本任务范围、list_untested_assets 看未测资产【通常不调用list_untested_assets，按照任务推进即可】；"
-					if cov.Denominator == 0 {
+					if cov.Denominator == 0 || cov.Pct == nil {
 						m["pct"] = nil
 						m["status"] = "范围未锚定"
 					} else {
-						m["pct"] = cov.Pct
+						// cov.Pct 是 *float64；直接塞进 map 后 blackboard 的 %v 会
+						// 打印成指针地址（coverage=0xc000...%），planner 无法核对
+						// 量化验收。这里存解引用后的值，保持 JSON 与索引都可用。
+						m["pct"] = *cov.Pct
 					}
 				}
 			}
@@ -851,9 +902,17 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	// 分开渲染，供黑板按预算分级展开。
 	if t.ts != nil {
 		if ws := t.buildWarSituation(); ws.hasContent() {
-			out["war_p0"] = ws.renderP0(56)
+			// P0（跳板/阻断/阶梯）是最高优先级，给 80 字符——阻断块的绕过建议
+			// 在 56 字符下会被截到第一条的一半，planner 看不到备选维度。
+			// P1（画像/树/弹药/链/拓扑/证伪）保持 56，预算吃紧时先压 P1。
+			out["war_p0"] = ws.renderP0(80)
 			out["war_p1"] = ws.renderP1(56)
 		}
+	}
+	// 脚本台账（v6.1 方法层）：让 planner 看到本任务已有可复用脚本，派单时
+	// 在 summary 里引用脚本名，而不是让 worker 重写一份。
+	if inv := t.scriptInventory(8); len(inv) > 0 {
+		out["scripts"] = inv
 	}
 	return out
 }
@@ -876,6 +935,11 @@ func (t *ToolSet) workerOverviewData() map[string]any {
 		gm := map[string]any{"id": g.ID, "state": g.State, "text": p["text"]}
 		if c, ok := p["criteria"].(string); ok && strings.TrimSpace(c) != "" {
 			gm["criteria"] = c
+		}
+		if ch, ok := p["challenge"].(map[string]any); ok {
+			gm["challenged"] = true
+			gm["challenge_reason"] = ch["reason"]
+			gm["challenge_line"] = formatGoalChallengeLine(g.Payload, 40)
 		}
 		gsum = append(gsum, gm)
 	}
@@ -927,6 +991,10 @@ func (t *ToolSet) workerOverviewData() map[string]any {
 	}
 	if description, goal, err := t.ts.Root(); err == nil {
 		out["task"] = map[string]any{"description": description, "goal": goal}
+	}
+	// 脚本台账（v6.1）：worker 启动就看到本任务已有脚本，先复用再考虑新写。
+	if inv := t.scriptInventory(8); len(inv) > 0 {
+		out["scripts"] = inv
 	}
 	return out
 }
@@ -1425,6 +1493,10 @@ type intentItem struct {
 	Hypothesis string `json:"hypothesis"`
 	// SuccessCriteria 怎么算成了/没成（可选）：期望拿到的 fact/finding 形态。
 	SuccessCriteria string `json:"success_criteria"`
+	// NextIfFail 是这条方向失败后的备选下一步（可选但强烈建议）：写清换哪个
+	// 入口/手法/资产。它把「备选推演」从 planner 的 thinking 落到意图数据里，
+	// 下轮 worker 收口后 planner 不用从零重想。
+	NextIfFail string `json:"next_if_fail"`
 	// RequiresIntents 是严格串行链的先决意图 id（平台开关关闭时仅作记录）。
 	RequiresIntents []json.RawMessage `json:"requires_intents"`
 	// ── 作战层字段（v5）────────────────────────────────────────
@@ -1525,7 +1597,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 		}
 	}
 	// 闸门 2（证伪拦截）：同资产同维度刚被证伪过，没有新绕过向量或新证据就打回。
-	if dimension := strings.TrimSpace(it.Dimension); dimension != "" {
+	if dimension := normalizeDimension(it.Dimension); dimension != "" {
 		if blocked, hint := t.refutedRecently(pidList(it.AssetIDs), dimension, it.BypassVector, it.NewEvidenceID); blocked {
 			return 0, fmt.Errorf("该资产在维度 %q 上刚刚被证伪（%s），本次既没有 bypass_vector（本质不同的绕过维度）"+
 				"也没有 new_evidence_id（解锁重派的新证据），属于换个说法的原样重试。请二选一："+
@@ -1606,6 +1678,12 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 		}
 	}
 	payload := map[string]any{"summary": summary}
+	// 维度显式落库：coverage/去重按 payload.dimension 优先、summary 推断兜底。
+	// 不写的话 add_intent 的 dimension 参数等于装饰——矩阵仍从 summary 猜，
+	// 「订单列表只读枚举」这类意图会被关键词判成 payment 并计入覆盖。
+	if d := normalizeDimension(it.Dimension); d != "" {
+		payload["dimension"] = d
+	}
 	if h := strings.TrimSpace(it.Hypothesis); h != "" {
 		payload["hypothesis"] = h
 	}
@@ -1631,6 +1709,9 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	}
 	if bv := strings.TrimSpace(it.BypassVector); bv != "" {
 		payload["bypass_vector"] = bv
+	}
+	if nf := strings.TrimSpace(it.NextIfFail); nf != "" {
+		payload["next_if_fail"] = nf
 	}
 	if it.NewEvidenceID > 0 {
 		payload["new_evidence_id"] = it.NewEvidenceID
@@ -1747,6 +1828,8 @@ func (t *ToolSet) intentRoundAddCap() (capN, active, threshold int) {
 func intentFieldProps() map[string]any {
 	return map[string]any{
 		"summary": str("一句话描述这个探索方向：做什么+为什么。已写清方向即可，不依赖资产 id。"),
+		"dimension": str("【建议填】本方向的攻击维度，用于覆盖统计与同维度去重：recon/authz/injection/upload/ssrf/rce/cred-reuse/data-export/payment/privesc/lateral。" +
+			"资金/业务流验证（充值、提现、下单、红包/优惠券领取、越权改绑）必须显式填 payment——payment 维度只有验证出资金缺陷（finding）才算覆盖，只读探测不计。不填则由 summary 关键词推断，容易误分类。"),
 		"asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"},
 			"description": "本方向要打的目标资产 id（0–3 个，来自 list_assets，不是探索节点 id）。**一条意图只锚一个攻击面**：同一主机 / 同一 API 簇 / 同一子域族最多 3 个；跨不相关主机或业务面请拆成不同意图——一条挂 8 个资产，worker 只会挨个浅试，等于八条都做不深。纯全局侦察才留空。"},
 		"parent_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"},
@@ -1758,6 +1841,7 @@ func intentFieldProps() map[string]any {
 			"description": "【仅严格串行链使用】先决意图 id：这些意图跑出结果前，本意图不会被 worker 领取。平行覆盖类方向不要填。"},
 		"hypothesis":       str("【建议填】本方向的假设：依据哪条 fact 的什么推测（引用 fact id）。worker 以它为验证目标。"),
 		"success_criteria": str("【建议填】怎么算成了/没成：期望拿到的 fact/finding 形态（如「拿到 admin cookie 的请求响应」）。"),
+		"next_if_fail":     str("【建议填】这条失败后的备选下一步：换哪个入口/手法/资产继续。写具体动作，不要写「再想办法」。"),
 		"attack_node_id": map[string]any{"type": "integer",
 			"description": "【推荐，尤其打击/后渗透类】要挂到哪条攻击树节点（manage_attack_tree 返回的 id）。挂了之后假设与止损线由节点承载，产出会回流到该节点。"},
 		"kill_criteria": str("止损线：出现什么信号立刻撤（如「连续 3 次 403/WAF 拦截或 2 次超时即转 parked」）。role=exploit/bypass/postex/collection 时服务端强制要求。"),
@@ -2095,14 +2179,20 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					EvidenceSum string `json:"evidence_summary,omitempty"`
 				}
 				var proofList []goalProof
+				// 能力型目标（RCE/控制权/敏感数据）必须用 high/critical finding 证明；
+				// 测绘/定性/侦察类目标的验收证据本来就是 fact（域名族清单、定性结论），
+				// 此前一律要求 finding 导致这类目标永远无法 met（实测 goal#3 同源测绘
+				// 卡死：planner 拿 fact #11 证明被拒）。非能力型目标允许 fact，但要求
+				// confidence=observed/confirmed——inferred 的推测不能当验收证据。
+				capabilityGoal := goalRequiresCapabilityEvidence(goalText(goalNode))
 				for i, pf := range a.Proofs {
 					evID := pid(pf.EvidenceID)
 					if evID == 0 {
 						return actool.Errorf(fmt.Sprintf("第 %d 条 proof 的 evidence_id 缺失", i+1)), nil
 					}
 					evNode, err := t.ts.GetNode(evID)
-					if err != nil || evNode == nil || evNode.Kind != db.KindFinding {
-						return actool.Errorf(fmt.Sprintf("第 %d 条 proof 的 evidence_id=%d 必须是漏洞节点（high/critical finding）", i+1, evID)), nil
+					if err != nil || evNode == nil {
+						return actool.Errorf(fmt.Sprintf("第 %d 条 proof 的 evidence_id=%d 不存在", i+1, evID)), nil
 					}
 					sev := ""
 					if evNode.Payload != nil {
@@ -2119,8 +2209,24 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					if crit == "" && i < len(criteria) {
 						crit = criteria[i]
 					}
-					if sev != "high" && sev != "critical" {
-						return actool.Errorf(fmt.Sprintf("第 %d 条 proof（「%s」）的证据 severity=%q，必须为 high/critical", i+1, crit, sev)), nil
+					if capabilityGoal {
+						if evNode.Kind != db.KindFinding {
+							return actool.Errorf(fmt.Sprintf("第 %d 条 proof 的 evidence_id=%d 必须是漏洞节点（high/critical finding）——该目标要求实际能力/高危结果", i+1, evID)), nil
+						}
+						if sev != "high" && sev != "critical" {
+							return actool.Errorf(fmt.Sprintf("第 %d 条 proof（「%s」）的证据 severity=%q，必须为 high/critical", i+1, crit, sev)), nil
+						}
+					} else {
+						switch evNode.Kind {
+						case db.KindFinding:
+							// 非能力型目标：finding 不限 severity（medium 的信息泄露也能支撑定性结论）。
+						case db.KindFact:
+							if conf := factConfidence(evNode); conf != "observed" && conf != "confirmed" {
+								return actool.Errorf(fmt.Sprintf("第 %d 条 proof 的 fact #%d confidence=%q，必须是 observed/confirmed（inferred 推测不能作为验收证据）", i+1, evID, conf)), nil
+							}
+						default:
+							return actool.Errorf(fmt.Sprintf("第 %d 条 proof 的 evidence_id=%d 必须是事实或漏洞节点", i+1, evID)), nil
+						}
 					}
 					proofList = append(proofList, goalProof{
 						Criterion:   crit,
@@ -2245,6 +2351,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				"省略时按证据自动推断；critical/high 建议显式给出。",
 		},
 		"root_cause_key":   str("可选：跨端点标识同一根因的稳定短标识（例如 jwt-alg-none、idor-order-owner）。同一根因在不同端点上的上报会据此归并；不确定时省略——省略只会少合并，不会错合并。"),
+		"root_cause_class": str("可选：根因类（" + RootCauseClassPromptText() + "）。同一类根因往往在同一系统的多个面（管理面/API 面/内网面）各有投影——写清类名，规划者会据此做同根因跨面推演；不确定时省略（按漏洞类别自动推断）。"),
 		"evidence_hint_id": idp("可选：本任务中对应此漏洞的提示节点 ID，自动携带其结构化 traffic_refs；不能引用继承提示或其他漏洞的提示"),
 		"traffic_refs": map[string]any{"type": "array", "description": "可选；HTTP/HTTPS 漏洞先检索并逐条核实请求/响应确实支持漏洞结论，再按复现顺序填写真实 ID。TCP 等非 HTTP 漏洞、未采集或找不到确切记录时省略或传 []，不阻止上报；可在 evidence 说明原因并提供其他可验证证据。不要猜测 ID、按域名/时间推定关联或仅为补包重复探测。用途 baseline 正常对照 / proof 漏洞证明 / verification 补充验证 / supporting 辅助证据。若某个 ID 不存在，漏洞仍会正常入库，该 ID 会在返回值的 skipped_traffic_refs 里列出，可用 traffic_get 核实后用 bind_finding_traffic 补绑。",
 			"items": obj(map[string]any{"traffic_id": str("traffic_search 返回的真实流量 ID"), "role": map[string]any{"type": "string", "enum": []string{"baseline", "proof", "verification", "supporting"}}, "note": str("该流量如何支持漏洞结论")}, "traffic_id")},
@@ -2253,6 +2360,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			VulnClass, Name, Severity, Summary, Evidence string
 			VerificationStrategy                         string            `json:"verification_strategy"`
 			RootCauseKey                                 string            `json:"root_cause_key"`
+			RootCauseClass                               string            `json:"root_cause_class"`
 			IntentID                                     json.RawMessage   `json:"intent_id"`
 			AssetIDs                                     []json.RawMessage `json:"asset_ids"`
 			TrafficRefs                                  []db.TrafficRef   `json:"traffic_refs"`
@@ -2282,6 +2390,13 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		}
 		if strings.TrimSpace(a.Name) == "" {
 			a.Name = a.VulnClass
+		}
+		// 根因类（v6 问题层）：显式值优先，否则按类别/名称/摘要推断。它比
+		// root_cause_key 粗一层——key 标识同一根因实例，class 标识同一种设计
+		// 缺陷，用于"同根因跨面"的新方向推导。
+		a.RootCauseClass = NormalizeRootCauseClass(a.RootCauseClass)
+		if a.RootCauseClass == "" {
+			a.RootCauseClass = InferRootCauseClass(a.VulnClass, a.Name, a.Summary)
 		}
 		if strings.TrimSpace(a.VulnClass) == "" && strings.TrimSpace(a.Summary) == "" && strings.TrimSpace(a.Evidence) == "" {
 			return actool.Errorf("report_finding 缺关键字段：vulnclass/severity/summary 至少要有漏洞类别与摘要；请从标准类别里选：" + db.VulnClassPromptText()), nil
@@ -2379,6 +2494,21 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		if err != nil {
 			return actool.Errorf(err.Error()), nil
 		}
+		// 根因类写入 finding 节点 payload（v6 问题层）：黑板「根因」块按它聚合，
+		// 规划者据此判断同一类设计缺陷是否还只在单一面上验证过。合并（Duplicate）
+		// 时 NodeID 是合并目标节点——已有分类不覆盖，避免后续一次模糊推断把首次
+		// 显式分类冲掉。
+		if recorded.NodeID > 0 && a.RootCauseClass != "" {
+			existing := ""
+			if n, nErr := t.ts.GetNode(recorded.NodeID); nErr == nil && n != nil {
+				var pl map[string]any
+				_ = json.Unmarshal(n.Payload, &pl)
+				existing = textOf(pl["root_cause_class"])
+			}
+			if existing == "" {
+				_ = t.ts.MergeNodePayload(recorded.NodeID, map[string]any{"root_cause_class": a.RootCauseClass})
+			}
+		}
 		if t.notifyFinding != nil {
 			iid := input.IntentID
 			if iid <= 0 {
@@ -2388,7 +2518,9 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		} else if t.notify != nil {
 			t.notify()
 		}
+		t.writesMu.Lock()
 		t.writes.Findings++
+		t.writesMu.Unlock()
 		// Keep the first line's node-ID contract for existing reporter triggers.
 		for i := range recorded.Traffic.Bindings {
 			recorded.Traffic.Bindings[i].Snapshot.ReqHead = ""
@@ -2474,8 +2606,13 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			if sev := strings.ToLower(strings.TrimSpace(a.Severity)); sev == "critical" || sev == "high" {
 				dim := inferDimension(a.VulnClass + " " + a.Name + " " + a.Summary)
 				if comboID, comboNote := t.dispatchComboIntent(dim, a.Name, a.Summary,
-					pidList(a.AssetIDs), recorded.NodeID); comboID > 0 {
+					pidList(a.AssetIDs), recorded.NodeID); comboID > 0 || comboNote != "" {
 					result.ChainNote += " " + comboNote
+				}
+				// finding×finding 级联：两个已确认漏洞相乘（A+B→C）。
+				if pairID, pairNote := t.dispatchPairIntent(dim, a.Name, a.Summary,
+					pidList(a.AssetIDs), recorded.NodeID); pairID > 0 || pairNote != "" {
+					result.ChainNote += " " + pairNote
 				}
 			}
 		}
@@ -2489,7 +2626,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 						result.EvidenceNote += fmt.Sprintf(" ✅ 成功链路已沉淀为 playbook #%d（同类目标将自动参考）。", pbID)
 					}
 				}
-				if n, vnote := DispatchVariantIntents(t, a.VulnClass, a.Severity, a.Evidence,
+				if n, vnote := DispatchVariantIntents(t, a.VulnClass, a.Severity, a.Evidence, a.RootCauseClass,
 					recorded.NodeID, pid(a.IntentID), pidList(a.AssetIDs)); n > 0 && vnote != "" {
 					result.EvidenceNote += " " + vnote
 				}
@@ -2513,12 +2650,18 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 // must NOT be stuffed into the asset graph via upsert_asset.
 // factItem 是 record_fact 批量/单条的一条事实。
 type factItem struct {
-	Summary    string            `json:"summary"`
-	Detail     string            `json:"detail"`
-	Evidence   string            `json:"evidence"`   // 一行关键证据（命令+关键输出行），支撑结论、便于事后核对
-	Confidence string            `json:"confidence"` // observed（直接看到）| inferred（据现象推断）
-	IntentID   json.RawMessage   `json:"intent_id"`
-	AssetIDs   []json.RawMessage `json:"asset_ids"`
+	Summary    string `json:"summary"`
+	Detail     string `json:"detail"`
+	Evidence   string `json:"evidence"`   // 一行关键证据（命令+关键输出行），支撑结论、便于事后核对
+	Confidence string `json:"confidence"` // observed（直接看到）| inferred（据现象推断）
+	// Anomaly（v6 问题层）：本事实是一条"说不通"的异常观察（响应差异/时序差/
+	// 版本与行为不符等尚未理解的现象）。未解释异常每轮进规划者 P0，逼归因。
+	Anomaly bool `json:"anomaly"`
+	// Explains（v6 问题层）：本事实解释/关闭了哪些异常 fact 的 id——验证完成后
+	// 填上，异常从态势里消失。
+	Explains []json.RawMessage `json:"explains"`
+	IntentID json.RawMessage   `json:"intent_id"`
+	AssetIDs []json.RawMessage `json:"asset_ids"`
 }
 
 // recordOneFact 写一条 fact 节点并连到意图（intent→yields→fact）。defaultIntent 为
@@ -2536,6 +2679,14 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	}
 	if c := strings.TrimSpace(it.Confidence); c != "" {
 		payload["confidence"] = c
+	}
+	// 问题层（v6）：异常标记与"已解释"引用。异常是 planner 原创问题的原料，
+	// explains 是它的关闭开关——两者都走 payload，不动表结构。
+	if it.Anomaly {
+		payload["anomaly"] = true
+	}
+	if ids := pidList(it.Explains); len(ids) > 0 {
+		payload["explains"] = ids
 	}
 	// 弹药自动识别（v5.1）：fact 文本里埋着的凭据/令牌/内网段/WebShell 是下一跳
 	// 能力，不能只躺在文本里等模型偶然读到。命中即打标（ammo 字段进 war 弹药块），
@@ -2577,7 +2728,9 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if intent > 0 {
 		_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> fact
 	}
+	t.writesMu.Lock()
 	t.writes.Facts++
+	t.writesMu.Unlock()
 	// 弹药自动登记：把识别出的下一跳能力沉淀成原语，让 planner 的弹药/链块直接
 	// 看到（而不是等模型自己想起来 register_primitive）。
 	if len(ammo) > 0 {
@@ -2755,6 +2908,8 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 			"detail":     str("本事实的相关细节：把这次探索的多个观察事实都写进这里"),
 			"evidence":   str("【一行】关键证据：命令 + 最能证明结论的那一两行输出。务必简洁，不要粘大段输出（细节放 detail）。"),
 			"confidence": str("observed（输出里直接看到）| inferred（据现象推断）。否定结论务必如实标注。"),
+			"anomaly":    map[string]any{"type": "boolean", "description": "本事实是否是一条'说不通'的异常观察（响应差异、时序差、版本与行为不符、只在特定路径出现的特征等尚未理解的现象）。异常在被某条验证事实用 explains 关闭前，每轮都会进规划者态势，逼归因或派验证——它是原创问题的原料，别把矛盾降级成普通结论。"},
+			"explains":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "本事实解释/关闭了哪些异常 fact 的 id（验证完成后填）。填了才会让该异常从态势'异常'块里消失。"},
 			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "相关资产 id（可选，0/1/多个）：该事实涉及哪些资产"},
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
@@ -3164,9 +3319,19 @@ func (t *ToolSet) steerWorkTool() actool.CoreTool {
 			if strings.TrimSpace(a.Message) == "" {
 				return actool.Errorf("message 必填"), nil
 			}
+			// 先看意图自身状态：终态意图没有 work 可 steer。这里直接给出
+			// 状态与下一步动作，避免 planner 拿着过期态势反复重试。
+			if node.State != "running" {
+				return actool.Errorf(fmt.Sprintf(
+					"意图 %d 当前状态为 %q（不是 running），没有可纠偏的 work；若已结束请用 get_worker_output 看产出后 retire_intent 或按产出 add_intent，不要重复 steer",
+					id, node.State)), nil
+			}
 			if err := t.steerWork(id, a.Message); err != nil {
-				// 同 kill_work：竞态下意图可能刚收尾。给出下一步动作，避免 planner 反复重试。
-				return actool.Errorf(err.Error() + "；若意图已结束，直接 retire_intent 清理或按产出派新意图，不必重试 steer"), nil
+				// 竞态：读态势时还是 running，调用时 work 已收尾。给出下一步动作，
+				// 避免 planner 反复重试。
+				return actool.Errorf(fmt.Sprintf(
+					"意图 %d 状态为 running 但 work 已结束（竞态）：%v；请先 get_worker_output 查看产出，再 retire_intent 或 add_intent，不要重复 steer",
+					id, err)), nil
 			}
 			return actool.Text(fmt.Sprintf("已向意图 %d 的 work 注入纠偏指令（下一步生效）", id)), nil
 		})
@@ -3472,6 +3637,14 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// cold-digest §6.1: restore folded cold nodes (digest body → members → detail).
 		t.expandDigest(),
 		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.listGoals(), t.addIntent(), t.retireIntent(), t.proveGoal(), t.goalMet(),
+		// abandon_goal（v6.2）：技术路径穷尽、目标在当前条件下不可达成时 planner
+		// 自己裁决（标记 abandoned），不把判断推给人类。
+		t.abandonGoal(),
+		// challenge_goal（v6.1）：只在缺人类资源（工具/钓鱼站/XSS 接收平台/白名单 IP/
+		// 账号/授权）时提交反证，等人类配合；技术不可达走 abandon_goal。
+		t.challengeGoal(),
+		// consult_model（v6.4）：高级模型咨询——review 防守方评审 / discuss 同侧讨论。
+		t.consultModelTool(),
 		t.killWorkTool(), t.steerWorkTool(),
 		// 作战层（v5）：攻击树与能力原语。攻击树承载"假设-前置-证据-状态"，
 		// 原语承载"已攥在手里的下一跳能力"，两者共同构成跨唤醒不丢的战略记忆。
@@ -3498,6 +3671,8 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.searchVulns(), t.getVuln(), t.getPoc(), t.scanWithNuclei(), t.netContext(),
 		// search_experience（v0.4.103）：按需检索终态经验与跨任务 playbook。
 		t.searchExperience(),
+		// 方法层（v6.1）：可迁移手法检索 + 脚本台账。派单前先查已有方法与脚本。
+		t.searchTechniques(), t.listScripts(),
 		// kb_search / kb_get / kb_mark_used：跨任务实战知识库（内置/人工采纳的条目）。
 		t.kbSearch(), t.kbGet(), t.kbMarkUsed(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。
@@ -3507,8 +3682,21 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.oastToken(), t.oastPoll(),
 		// auth_request：用资产上已登记的凭据组装带认证的请求（横向/越权验证的前提）。
 		t.authRequest(),
+		// http_request（v6.6）：手脑合一——planner 自己发单点请求验证假设，拿到响应
+		// 就判断下一步。一次调用直接返回 status/headers/正文片段/耗时，走录制代理。
+		// 与 worker 的区别：planner 只做「一请求验一假设」（≤3 次/轮），枚举/扫描
+		// 仍是 worker 的活。
+		t.httpRequest(),
+		// http_probe：批量探活只给命令（交给 Bash 执行，流量/审批照常生效）。
+		// planner 用它快速对照同一路径多 host 的状态码/长度/指纹，不做批量枚举。
+		t.httpProbe(),
 		// diff_responses：对比两个响应的结构性差异（越权/可枚举/状态机三类的共同基础）。
 		t.diffResponses(),
+		// origin_unmask（站群作业）：规划阶段判定目标是否前置 CDN，算出源站候选——
+		// 打站群时「源站在哪」决定派单方向，planner 必须自己能算。
+		t.originUnmask(),
+		// priv_escalation_plan：拿到 webshell 后规划阶段判提权路线，决定是否值得深挖。
+		t.privEscalationPlan(),
 		// api_contract：读目标暴露的 API 契约文件，拿到比爬虫更准的接口清单。
 		t.apiContractTool(),
 		// search_recent_critical：按【时间】查最近披露的高危漏洞（不需先知道组件名/CVE 号）。

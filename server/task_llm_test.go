@@ -427,17 +427,74 @@ func TestTaskLLMStreamMarkFailureAfterToolStartSkipsWorkerReplay(t *testing.T) {
 	}
 
 	events, err := collectTaskLLMStream(streamTaskLLM(context.Background(), "7", llm.CompletionRequest{}, hooks))
-	if len(events) != 1 || events[0].Type != llm.SEToolUseStart || err == nil {
-		t.Fatalf("committed tool stream events=%+v err=%v", events, err)
+	if len(events) != 0 || err == nil {
+		t.Fatalf("incomplete tool stream must not be delivered: events=%+v err=%v", events, err)
 	}
 	if !isTaskLLMRuntimeError(err) {
-		t.Fatalf("committed mark failure must be router-classified: %T %v", err, err)
+		t.Fatalf("tool-started mark failure must be router-classified: %T %v", err, err)
 	}
 	if retryableWorkerModelError(harness.ReasonModelError, err) {
-		t.Fatal("worker must not replay after a committed tool stream when quota persistence fails")
+		t.Fatal("worker must not replay after a tool stream started when quota persistence fails")
 	}
 	if provider.calls != 1 {
 		t.Fatalf("provider calls=%d, want 1", provider.calls)
+	}
+}
+
+// flakyToolStreamProvider 第一次返回不完整的工具参数后断流，第二次返回完整参数。
+type flakyToolStreamProvider struct {
+	calls int
+}
+
+func (p *flakyToolStreamProvider) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	return func(yield func(llm.StreamEvent, error) bool) {
+		p.calls++
+		if p.calls == 1 {
+			if !yield(llm.StreamEvent{Type: llm.SEToolUseStart, ToolID: "call-1", ToolName: "record_fact"}, nil) {
+				return
+			}
+			if !yield(llm.StreamEvent{Type: llm.SEToolInputJSON, Text: `{"summary":"half`}, nil) {
+				return
+			}
+			yield(llm.StreamEvent{}, errors.New("unexpected EOF"))
+			return
+		}
+		for _, ev := range []llm.StreamEvent{
+			{Type: llm.SEToolUseStart, ToolID: "call-1", ToolName: "record_fact"},
+			{Type: llm.SEToolInputJSON, Text: `{"summary":"ok"}`},
+			{Type: llm.SEMessageStop},
+		} {
+			if !yield(ev, nil) {
+				return
+			}
+		}
+	}
+}
+
+func (p *flakyToolStreamProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	return accumulateStreamForTest(ctx, p.Stream, req)
+}
+
+// TestTaskLLMStreamRetriesIncompleteToolInput 钉住 v6.2 的断流重放边界：
+// 工具参数只收到一半就断流（unexpected EOF）时，碎片不能交付给 harness，
+// 整轮在同 provider 上重放；第二次拿到完整参数才交付。
+func TestTaskLLMStreamRetriesIncompleteToolInput(t *testing.T) {
+	defer withZeroRetryBackoff()()
+	provider := &flakyToolStreamProvider{}
+	hooks := taskLLMStreamHooks{
+		current: func() (taskLLMSelection, error) {
+			return taskLLMSelection{profileID: 11, provider: provider}, nil
+		},
+	}
+	events, err := collectTaskLLMStream(streamTaskLLM(context.Background(), "7", llm.CompletionRequest{}, hooks))
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if provider.calls != 2 {
+		t.Fatalf("provider calls=%d, want 2 (incomplete tool input must be replayed)", provider.calls)
+	}
+	if len(events) != 3 || events[0].Type != llm.SEToolUseStart || events[1].Text != `{"summary":"ok"}` || events[2].Type != llm.SEMessageStop {
+		t.Fatalf("events=%+v", events)
 	}
 }
 

@@ -105,13 +105,18 @@ ORDER BY f.created_at DESC LIMIT 20`)
 		_ = s.m.pg.SetSetting(key, strconv.FormatInt(time.Now().Unix(), 10))
 		_ = s.m.pg.SetSetting(triesKey, strconv.Itoa(tries+1))
 		where := fmt.Sprintf("finding #%d", it.findingID)
+		nodeHint := ""
 		if nodeID > 0 {
 			where = fmt.Sprintf("finding #%d，探索节点 %d", it.findingID, nodeID)
+			// 把 task_id 和节点 id 直接写进消息：reporter 的历史实测（2026-12-09
+			// 会话 #16）在只给「finding #3」时靠猜 task_id，连试 task 1/3 都报
+			// 「task 不存在」，白废两次工具调用。
+			nodeHint = fmt.Sprintf("取完整证据用 get_task_node_detail(task_id=%d, id=%d)；", it.taskID, nodeID)
 		}
-		msg := fmt.Sprintf("【报告补写】漏洞 %s（%s）的报告仍为空——上次撰写被中断（后端重启/会话崩溃）。"+
-			"请核对已有证据/流量，调用 update_finding_report(finding_id=%d, report=<完整 Markdown>) 写完；"+
+		msg := fmt.Sprintf("【任务 #%d 报告补写】漏洞 %s（%s）的报告仍为空——上次撰写被中断（后端重启/会话崩溃）。"+
+			"请核对已有证据/流量，%s调用 update_finding_report(finding_id=%d, report=<完整 Markdown>) 写完；"+
 			"证据不足也要写完并在「未验证范围」如实标注。",
-			it.severity, where, it.findingID)
+			it.taskID, it.severity, where, nodeHint, it.findingID)
 		triggered++
 		log.Printf("[reporter] 补写空报告：finding #%d（node %d）", it.findingID, nodeID)
 		// 公开版 StartTriggeredRun 无 findingNodeID 参数：finding 锚定已写在 message 里

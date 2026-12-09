@@ -18,6 +18,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"iter"
 	"log"
 	"os"
@@ -32,6 +33,12 @@ import (
 
 // LooksLikeRefusal 保留旧导出名，实现委托给 llmguard（供测试/外部调用）。
 func LooksLikeRefusal(text string) bool { return llmguard.LooksLikeRefusal(text) }
+
+// ErrRefusalExhausted 表示模型在追加授权说明后仍连续拒答。返回它而不是把拒答
+// 文本当正常回答：后者会让 planner 把「我不能协助」当成一轮规划完成，0 意图
+// 0 工具静默空转（实测 22:30:59 planner 规划完成，msgs=2 tools=0）。报错后
+// 引擎走 model_error 分支，failover 链会切到下一个模型。
+var ErrRefusalExhausted = errors.New("模型连续拒答（已追加授权说明），本轮无产出")
 
 var refusalRetries atomic.Int64
 
@@ -94,30 +101,39 @@ func textOfMessage(m llm.Message) string {
 // Complete 实现非流式路径：拒答则换表述重试，最多 g.retries 次。
 // 只有系统提示带平台注入的授权任务口径时才自动重试；普通助手/未知请求
 // 不自动重试，避免把真正的边界请求也当成误拒答。
+//
+// 注意第二个返回值是 stop reason（"end_turn" 等），不是回复文本——拒答判定
+// 必须从 msg 的 BlockText 里取（textOfMessage）。早期版本误把 stop reason
+// 当文本喂给 ClassifyRefusal，非流式路径的拒答检测因此完全失效。
 func (g *refusalGuard) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
-	msg, text, usage, err := g.inner.Complete(ctx, req)
+	msg, sr, usage, err := g.inner.Complete(ctx, req)
 	if err != nil {
-		return msg, text, usage, err
+		return msg, sr, usage, err
 	}
 	if !llmguard.HasAuthorizationContext(req.System) {
-		return msg, text, usage, nil
+		return msg, sr, usage, nil
 	}
 	for attempt := 1; attempt <= g.retries; attempt++ {
-		kind := llmguard.ClassifyRefusal(text)
+		kind := llmguard.ClassifyRefusal(textOfMessage(msg))
 		if kind == llmguard.RefusalNone {
-			return msg, text, usage, nil
+			return msg, sr, usage, nil
 		}
 		refusalRetries.Add(1)
 		log.Printf("[llm] 检测到%s拒答，第 %d/%d 次按「授权+技术产出」表述重试", refusalKindLabel(kind), attempt, g.retries)
-		msg2, text2, usage2, err2 := g.inner.Complete(ctx, reframed(req, attempt))
+		msg2, sr2, usage2, err2 := g.inner.Complete(ctx, reframed(req, attempt))
 		if err2 != nil {
 			// 重试失败要透传 err2：返回旧的 err（必为 nil）会让引擎当成成功拿到拒答文本，
 			// 不触发 model_error/配额分支（与 Stream 路径透传错误的行为不一致）。
-			return msg, text, usage, err2
+			return msg, sr, usage, err2
 		}
-		msg, text, usage = msg2, text2, usage2
+		msg, sr, usage = msg2, sr2, usage2
 	}
-	return msg, text, usage, nil
+	// 重试用尽仍拒答：报错而不是把拒答文本当正常回答。引擎据此走 model_error
+	// 分支（failover 换模型 / 退避重试），而不是把「我不能协助」当成规划完成。
+	if llmguard.ClassifyRefusal(textOfMessage(msg)) != llmguard.RefusalNone {
+		return msg, sr, usage, ErrRefusalExhausted
+	}
+	return msg, sr, usage, nil
 }
 
 func refusalKindLabel(kind llmguard.RefusalKind) string {
@@ -129,6 +145,7 @@ func refusalKindLabel(kind llmguard.RefusalKind) string {
 
 // Stream 实现流式路径：缓冲开头一段文本再决定，是拒答就丢弃并重试，
 // 否则原样回放缓冲事件并继续透传——调用方不会看到「先拒绝后重答」。
+// 重试用尽仍拒答时 yield ErrRefusalExhausted，而不是把拒答文本当正常回答。
 func (g *refusalGuard) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	return func(yield func(llm.StreamEvent, error) bool) {
 		authOK := llmguard.HasAuthorizationContext(req.System)
@@ -137,11 +154,18 @@ func (g *refusalGuard) Stream(ctx context.Context, req llm.CompletionRequest) it
 			if attempt > 0 {
 				r = reframed(req, attempt)
 			}
-			retry, ok := g.streamAttempt(ctx, r, authOK && attempt < g.retries, yield)
+			retry, ok := g.streamAttempt(ctx, r, authOK, yield)
 			if !ok {
 				return
 			}
 			if !retry {
+				return
+			}
+			if attempt == g.retries {
+				// 重试用尽仍拒答：报错而不是把拒答文本当正常回答。引擎据此走
+				// model_error 分支（failover 换模型 / 退避重试），而不是把
+				// 「我不能协助」当成一轮规划完成、0 意图 0 工具静默空转。
+				yield(llm.StreamEvent{}, ErrRefusalExhausted)
 				return
 			}
 			refusalRetries.Add(1)
@@ -152,10 +176,13 @@ func (g *refusalGuard) Stream(ctx context.Context, req llm.CompletionRequest) it
 
 // streamAttempt 跑一次内层流。返回值 retry=true 表示「判定为拒答且允许重试」，
 // 此时缓冲事件被丢弃；ok=false 表示调用方已停止消费（yield 返回 false）。
+//
+// detectRefusal 为 true 时（系统提示带授权口径）总是检测拒答——包括最后一次
+// attempt：外层据此报 ErrRefusalExhausted，而不是把拒答文本 flush 给调用方。
 func (g *refusalGuard) streamAttempt(
 	ctx context.Context,
 	req llm.CompletionRequest,
-	allowRetry bool,
+	detectRefusal bool,
 	yield func(llm.StreamEvent, error) bool,
 ) (retry bool, ok bool) {
 	const decideRunes = 160
@@ -208,14 +235,14 @@ func (g *refusalGuard) streamAttempt(
 			continue
 		}
 		decided = true
-		if allowRetry && llmguard.ClassifyRefusal(text.String()) != llmguard.RefusalNone {
+		if detectRefusal && llmguard.ClassifyRefusal(text.String()) != llmguard.RefusalNone {
 			return true, true
 		}
 		if !flush() {
 			return false, false
 		}
 	}
-	if !decided && allowRetry && llmguard.ClassifyRefusal(text.String()) != llmguard.RefusalNone {
+	if !decided && detectRefusal && llmguard.ClassifyRefusal(text.String()) != llmguard.RefusalNone {
 		return true, true
 	}
 	if !flushed {

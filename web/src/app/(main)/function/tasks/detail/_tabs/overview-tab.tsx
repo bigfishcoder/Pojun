@@ -167,6 +167,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   const [editingGoalId, setEditingGoalId] = React.useState<string | null>(null);
   const [editText, setEditText] = React.useState("");
   const [editVuln, setEditVuln] = React.useState("");
+  // 展开中的反证详情（点击「存疑」徽章切换）：显示理由/已穷尽路径/建议修正。
+  const [expandedChallengeId, setExpandedChallengeId] = React.useState<string | null>(null);
   // 约束管理：约束列表 + 新增表单 + 行内编辑状态。
   const [constraints, setConstraints] = React.useState<TaskConstraint[]>([]);
   const [conText, setConText] = React.useState("");
@@ -576,32 +578,92 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     </Button>
                   </div>
                 ) : (
-                  <div key={g.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
-                    <StatusBadge domain="goal" value={g.state} />
-                    <span className="min-w-0 flex-1 break-words">{g.text}</span>
-                    {g.vulnclass && (
-                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">
-                        {g.vulnclass}
-                      </span>
+                  <div key={g.id} className="rounded-md border">
+                    <div className="flex items-center gap-2 px-2.5 py-1.5 text-sm">
+                      <StatusBadge domain="goal" value={g.state} />
+                      <span className="min-w-0 flex-1 break-words">{g.text}</span>
+                      {g.challenged && (
+                        <button
+                          type="button"
+                          className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-600 text-xs dark:text-amber-400"
+                          title="点击查看反证详情与裁决操作"
+                          onClick={() => setExpandedChallengeId((cur) => (cur === g.id ? null : g.id))}
+                        >
+                          存疑 {expandedChallengeId === g.id ? "▲" : "▼"}
+                        </button>
+                      )}
+                      {g.vulnclass && (
+                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">
+                          {g.vulnclass}
+                        </span>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 shrink-0 px-1.5"
+                        disabled={goalBusy}
+                        onClick={() => startEditGoal(g)}
+                      >
+                        <PencilIcon className="size-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 shrink-0 px-1.5"
+                        disabled={goalBusy}
+                        onClick={() => void removeGoal(g)}
+                      >
+                        <Trash2Icon className="size-3.5 text-red-500" />
+                      </Button>
+                    </div>
+                    {g.challenged && expandedChallengeId === g.id && (
+                      <div className="flex flex-col gap-2 border-t border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs">
+                        <div>
+                          <div className="font-medium text-amber-600 dark:text-amber-400">为什么存疑</div>
+                          <p className="whitespace-pre-wrap break-words text-muted-foreground">
+                            {g.challenge_reason || "—"}
+                          </p>
+                        </div>
+                        {g.challenge_exhausted_paths && (
+                          <div>
+                            <div className="font-medium text-amber-600 dark:text-amber-400">已穷尽路径</div>
+                            <p className="whitespace-pre-wrap break-words text-muted-foreground">
+                              {g.challenge_exhausted_paths}
+                            </p>
+                          </div>
+                        )}
+                        {g.challenge_evidence_ids && g.challenge_evidence_ids.length > 0 && (
+                          <div className="text-muted-foreground">
+                            证据节点：{g.challenge_evidence_ids.map((id) => `#${id}`).join("、")}
+                          </div>
+                        )}
+                        {g.challenge_proposed_revision && (
+                          <div>
+                            <div className="font-medium text-amber-600 dark:text-amber-400">planner 建议的修正</div>
+                            <p className="whitespace-pre-wrap break-words text-muted-foreground">
+                              {g.challenge_proposed_revision}
+                            </p>
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={goalBusy}
+                            onClick={() => {
+                              setEditingGoalId(g.id);
+                              setEditText(g.challenge_proposed_revision || g.text);
+                              setEditVuln(g.vulnclass ?? "");
+                            }}
+                          >
+                            按建议修正
+                          </Button>
+                          <Button size="sm" variant="outline" disabled={goalBusy} onClick={() => void removeGoal(g)}>
+                            接受反证（删除目标）
+                          </Button>
+                        </div>
+                      </div>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 shrink-0 px-1.5"
-                      disabled={goalBusy}
-                      onClick={() => startEditGoal(g)}
-                    >
-                      <PencilIcon className="size-3.5" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 shrink-0 px-1.5"
-                      disabled={goalBusy}
-                      onClick={() => void removeGoal(g)}
-                    >
-                      <Trash2Icon className="size-3.5 text-red-500" />
-                    </Button>
                   </div>
                 ),
               )}

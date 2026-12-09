@@ -532,6 +532,9 @@ const (
 	// >0 = 压缩器的一次性 Complete 调用永远跑在这个 profile 上（绑定语义：不参与
 	// 任务链轮转）。让用户能把长会话留给贵模型、把机械压缩留给便宜模型。
 	settingCompactorProfileID = "compactor_profile_id"
+	// 红队陪练（v6.3）使用的 LLM 配置 id。空/0 = 回退全局默认 profile；
+	// >0 = sparring_review 永远用这个 profile（通常是快模型，与 planner 强模型分离）。
+	settingSparringProfileID = "sparring_profile_id"
 	// LLM 轮询(故障转移)。默认关闭——开启后走「全局激活配置」的 agent 在当前配置
 	// 不可用(余额不足/key 失效/限流/服务异常)时自动切到下一个配置。
 	// settingLLMPoolBindFallback 仅在轮询开启时有意义:默认关闭,即 agent/任务显式
@@ -728,6 +731,34 @@ func (m *Manager) SetCompactorProfileID(id int64) error {
 		return m.pg.SetSetting(settingCompactorProfileID, "")
 	}
 	return m.pg.SetSetting(settingCompactorProfileID, strconv.FormatInt(id, 10))
+}
+
+// SparringProfileID 返回红队陪练钉住的 profile id（v6.3）。0 = 未配置，
+// 调用方回退全局默认 profile。
+func (m *Manager) SparringProfileID() int64 {
+	if m == nil || m.pg == nil {
+		return 0
+	}
+	v, ok, err := m.pg.GetSetting(settingSparringProfileID)
+	if err != nil || !ok {
+		return 0
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// SetSparringProfileID 持久化陪练 profile id。id<=0 = 清空设置（回退全局默认）。
+func (m *Manager) SetSparringProfileID(id int64) error {
+	if m == nil || m.pg == nil {
+		return fmt.Errorf("数据库未就绪")
+	}
+	if id <= 0 {
+		return m.pg.SetSetting(settingSparringProfileID, "")
+	}
+	return m.pg.SetSetting(settingSparringProfileID, strconv.FormatInt(id, 10))
 }
 
 // Enrich returns the asset auto-completion engine (may be nil if init failed).
@@ -1490,6 +1521,16 @@ func proxyDisplayAddr(raw string) string {
 // strictEgressBlockProxy 是严格出口的哨兵地址（连接必然失败）：宁可请求失败，
 // 也不让目标流量从真实 IP 直连出去。语义同 traffic.strictBlockProxy。
 const strictEgressBlockProxy = "http://127.0.0.1:1"
+
+// EgressHardBlocked 表示「严格出口 + 池已配置 + 池内 0 可用」：此刻所有目标请求
+// 都会快速失败，且不会回退直连。引擎据此跳过规划/派工轮，避免空烧 token（任务 3
+// 实测：出口熔断后仍跑了 19 轮、烧掉 44M input token，全部打在必然失败的请求上）。
+func (m *Manager) EgressHardBlocked() bool {
+	if m == nil || m.traffic == nil {
+		return false
+	}
+	return m.traffic.StrictEgress() && m.traffic.ProxyPoolConfigured() && m.traffic.ProxyPoolAvailable() == 0
+}
 
 // ProxyCACert returns the CA cert path agents must trust to verify HTTPS through
 // the egress proxy. Non-empty ONLY when traffic capture is on (the MITM re-signs

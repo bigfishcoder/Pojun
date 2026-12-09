@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 
 	"fmt"
@@ -222,22 +223,54 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 	}
 }
 
-// taskGoalProgress 返回本任务目标的达成数与总数（无目标时 0/0，视为无需证明）。
-func taskGoalProgress(t *Task) (met, total int) {
+// goalChallenged 判断目标 payload 是否已被 challenge_goal 打上反证标记
+// （agent/challenge_goal.go 写入 payload["challenge"]）。这类目标已交人类裁决，
+// planner 不再为它派意图。
+func goalChallenged(payload []byte) bool {
+	if len(payload) == 0 {
+		return false
+	}
+	var p map[string]any
+	if json.Unmarshal(payload, &p) != nil {
+		return false
+	}
+	_, ok := p["challenge"]
+	return ok
+}
+
+// taskGoalProgress 返回本任务目标的达成数、总数、已反证数与已自主裁决数
+// （无目标时 0/0/0/0）。
+//
+// 两类「已了结但未达成」的目标都不计入分母：
+//   - challenged：planner 提交反证，等人类提供资源/裁决；
+//   - abandoned：planner 自主裁决技术不可达（abandon_goal），不需要人类介入。
+//
+// 它们既不是「达成」，也不是「该推进却没推进」。若计入未达成，任何「剩余目标
+// 全部存疑/已裁决」的任务收尾时都会落 timeout（任务 2，2026-12-09：4 个目标
+// 存疑待裁决，任务被标「已超时」）。
+func taskGoalProgress(t *Task) (met, total, challenged, abandoned int) {
 	if t == nil || t.Store == nil {
-		return 0, 0
+		return 0, 0, 0, 0
 	}
 	goals, err := t.Store.ListByKind(db.KindGoal, 1000)
 	if err != nil {
-		return 0, 0
+		return 0, 0, 0, 0
 	}
 	for _, g := range goals {
+		if g.State == "abandoned" {
+			abandoned++
+			continue
+		}
+		if g.State != "met" && goalChallenged(g.Payload) {
+			challenged++
+			continue
+		}
 		total++
 		if g.State == "met" {
 			met++
 		}
 	}
-	return met, total
+	return met, total, challenged, abandoned
 }
 
 // settleTerminalStatus 计算收尾终态。
@@ -247,6 +280,9 @@ func taskGoalProgress(t *Task) (met, total int) {
 // （超时 / 自动空转 / 覆盖度 / 轮数上限），终态一律 timeout——UI 据此显示
 // 「未完成」，而不是把做了一半的任务标成完成。无目标（totalGoals==0）的任务
 // 沿用旧语义：由终局 planner 轮判定。
+//
+// 已反证（challenge）的目标不进分母：它们由 taskGoalProgress 剔除，既不算达成
+// 也不算未达成——planner 已不再为它们派意图，裁决权在人手里。
 //
 // 为什么不信 finalRoundMet（终局轮 planner 的返回值）：goal 的 met 只能由
 // prove_goal 写入，是逐条证据留下的既成事实，且没有工具能把它改回去；而
@@ -341,8 +377,18 @@ func (e *Engine) settleTaskWithReason(ctx context.Context, t *Task, reason, deta
 	// 红队版 v0.6.31 下放：自动收尾（idle/coverage/轮数）与 goal_met 在目标未达成时
 	// 一律落 timeout，由界面显示「未完成·已停止」——旧的「自动收尾统一 done」正是
 	// 「只做了一部分却显示完成」的来源。
-	metGoals, totalGoals := taskGoalProgress(t)
+	metGoals, totalGoals, challengedGoals, abandonedGoals := taskGoalProgress(t)
 	status := settleTerminalStatus(metGoals, totalGoals, reason, met)
+	if challengedGoals > 0 {
+		log.Printf("[settle] task %s 有 %d 个目标已被反证（存疑待人类裁决），不计入未达成", t.ID, challengedGoals)
+		e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
+			Summary: fmt.Sprintf("%d 个目标已提交反证，等待人类裁决；不计入未达成", challengedGoals)})
+	}
+	if abandonedGoals > 0 {
+		log.Printf("[settle] task %s 有 %d 个目标已由 planner 自主裁决为不可达成，不计入未达成", t.ID, abandonedGoals)
+		e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
+			Summary: fmt.Sprintf("%d 个目标已由 planner 自主裁决为不可达成（证据与已穷尽路径见目标详情）；不计入未达成", abandonedGoals)})
+	}
 	if status == "timeout" && metGoals < totalGoals {
 		log.Printf("[settle] task %s 目标未全部达成(%d/%d)，终态记 timeout（未完成）而非 done", t.ID, metGoals, totalGoals)
 	}

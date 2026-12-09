@@ -127,6 +127,11 @@ type idleStopper struct {
 	lastWrites int
 	// start 是本 run 的起点，用于起跑宽限期。
 	start time.Time
+	// role 是意图角色（exploit/bypass/postex/collection/recon/reverse）。
+	// 利用类方向的多步验证天然会有更长的一段"只探测不写回"，基础阈值放宽 2 轮；
+	// 否则 worker 常在即将触发 CVE 的那一步被收尾（实测 i1147 准备验证
+	// CVE-2024-7928 时被 3 轮阈值打断）。
+	role string
 	// stopped 标记是否已经要求过收场（只要求一次）。
 	stopped bool
 	// nudged 记录是否已经给过「请写回并收手」的提示。提示过一次后若仍不停，
@@ -257,8 +262,12 @@ func inputHighValue(input string) bool {
 	return false
 }
 
-func newIdleStopper(writes func() WriteCounts) *idleStopper {
-	return &idleStopper{writes: writes, start: time.Now()}
+func newIdleStopper(writes func() WriteCounts, role ...string) *idleStopper {
+	s := &idleStopper{writes: writes, start: time.Now()}
+	if len(role) > 0 {
+		s.role = strings.TrimSpace(strings.ToLower(role[0]))
+	}
+	return s
 }
 
 // check 记录本轮情况，必要时返回 prevent=true 要求收场。
@@ -343,10 +352,22 @@ func (s *idleStopper) observeTool(name string, input []byte, isErr bool) {
 	s.value.observe(name, input, isErr)
 }
 
+// baseRoundsLocked 返回本意图角色的基础空转阈值。
+// 利用类（exploit/bypass/postex/collection）常有「先铺多步前置、最后一步才写回」
+// 的节奏，基础阈值 +2；侦察/逆向保持默认 3 轮。
+func (s *idleStopper) baseRoundsLocked() int {
+	switch s.role {
+	case "exploit", "bypass", "postex", "collection":
+		return idleStopRounds + 2
+	default:
+		return idleStopRounds
+	}
+}
+
 // thresholdLocked 根据价值分决定「连续多少轮无写回才进入 SOFT_WARN」。
 // 高价值方向动态延长，工具持续失败的低价值方向缩短。调用方持有 s.mu。
 func (s *idleStopper) thresholdLocked() int {
-	th := idleStopRounds
+	th := s.baseRoundsLocked()
 	switch {
 	case s.value.score >= idleStopValueHigh:
 		th = idleStopMaxRounds
@@ -577,7 +598,13 @@ func (h *idleStopHooks) Stop(ctx context.Context, messages []llm.Message) (bool,
 
 // wrapIdleStop 把 idleStopper 套在已有 hook 链外层。
 func wrapIdleStop(inner harness.HookRunner, writes func() WriteCounts, onStop func(string), cancel ...func(error)) *idleStopHooks {
-	h := &idleStopHooks{inner: inner, stop: newIdleStopper(writes), onStop: onStop}
+	return wrapIdleStopRole(inner, writes, "", onStop, cancel...)
+}
+
+// wrapIdleStopRole 与 wrapIdleStop 相同，但带意图角色：利用类意图的基础空转
+// 阈值会放宽 2 轮（见 baseRoundsLocked）。空 role 等价于 wrapIdleStop。
+func wrapIdleStopRole(inner harness.HookRunner, writes func() WriteCounts, role string, onStop func(string), cancel ...func(error)) *idleStopHooks {
+	h := &idleStopHooks{inner: inner, stop: newIdleStopper(writes, role), onStop: onStop}
 	if len(cancel) > 0 {
 		h.cancel = cancel[0]
 	}

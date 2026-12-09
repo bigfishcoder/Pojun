@@ -661,7 +661,7 @@ func (t *ToolSet) doHTTP(ctx context.Context, a httpArgs, jar http.CookieJar) ht
 }
 
 func (t *ToolSet) httpRequest() actool.CoreTool {
-	return readTool(
+	return httpTool(
 		"http_request",
 		"直接发一条 HTTP 请求并返回结构化结果（status/headers/正文片段/耗时/落盘指针）。"+
 			"这是**执行**工具，不是组命令：一次调用就拿到响应，不需要再调 Bash。走与 Bash 相同的记录代理，"+

@@ -98,6 +98,7 @@ func TestUserAgentQuoteInjectionAcrossTools(t *testing.T) {
 	if err != nil {
 		t.Skip("未找到 bash")
 	}
+	requireBashForWindowsPaths(t)
 	bashNSyntax := func(t *testing.T, cmd string) {
 		t.Helper()
 		// 不做 \→/ 替换：那会撕开 quoteShell 的 '\'' 形态（'x'\''$()' 变 'x'/''$()'，

@@ -162,9 +162,15 @@ func (i *Interceptor) SetReviewer(r Reviewer) {
 var defaultEnabledTools = []string{
 	"Bash", "WebFetch", "web_search",
 	"shell_open", "shell_send",
-	"listener_start", "listener_stop",
+	"listener_start", "listener_stop", "listener_exec",
 	"goal_met",
 	"Write", "Edit", "MultiEdit",
+	// HTTP 执行工具：http_request 可发任意 method。入集后由内置规则
+	// 「[内置] 写方法 HTTP 请求」把 POST/PUT/PATCH/DELETE 交模型研判——
+	// 不改变「GET 探测自动放行」的既有体验，写请求则留下审计并接受裁决。
+	// session_login 不入集：它是建立会话的前置动作（凭据由平台解析），
+	// 每意图一次且不走业务写语义，纳管只会让登录反复卡审批。
+	"http_request",
 	// 原生 C2 / Payload Lab（脚本植入体）：开端口 / 生成载荷 / 审批 / 下发命令。
 	// 入集后可被内置 ask 规则「[内置] 原生 C2 监听/载荷/任务」命中转人工确认；
 	// 只读查询工具（c2_sessions 等）不进集，不走审批。

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/chu0119/pojun/agent"
 	"github.com/chu0119/pojun/db"
@@ -124,7 +125,12 @@ func (s *Server) onListenerSession(taskID int64, name string, sess listener.Sess
 	summary := fmt.Sprintf("回连接收器 %s 捕获新会话 %s", name, sess.Remote)
 	detail := sess.Preview
 	if len(detail) > 2000 {
-		detail = detail[:2000]
+		// 回退到 rune 边界，避免把多字节 UTF-8 字符切成半个（JSON 会出 U+FFFD）。
+		cut := 2000
+		for cut > 0 && !utf8.RuneStart(detail[cut]) {
+			cut--
+		}
+		detail = detail[:cut]
 	}
 	payload := map[string]any{"summary": summary, "detail": detail, "confidence": "observed"}
 	id, err := t.Store.AddNode(db.KindFact, payload, 6, "confirmed", "listener", nil)

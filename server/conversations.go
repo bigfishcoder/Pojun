@@ -584,7 +584,7 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 
 // runTaskConversationTurn mounts a task-bound conversation on its task and runs
 // one turn. The public build only mounts the plan-review control-plane thread
-//（规划纠偏）：kill/steer 回调直达引擎，hint/提案走任务自身的 planner 唤醒通道。
+// （规划纠偏）：kill/steer 回调直达引擎，hint/提案走任务自身的 planner 唤醒通道。
 func (s *Server) runTaskConversationTurn(ctx context.Context, c *db.Conversation, ca *agent.ChatAgent, msg string,
 	maxTurns int, maxDuration time.Duration, webSearch bool, emit func(db.Activity)) error {
 	if c.TaskID == nil || *c.TaskID <= 0 {
@@ -747,12 +747,18 @@ func (s *Server) nextTriggerRun(agentKey string, cfg triggerBehavior) triggeredR
 // times N fires was the dominant bloat). Returns "" for interval/none triggers
 // (taskID==0, no task context). desc/goal are truncated to keep even a single copy
 // bounded.
+//
+// desc/goal 先经词表消毒再拼进消息：触发路径与 planner/worker 路径一样会把
+// 原文发给模型，业务性质词（博彩/打穿/钱包…）不消毒会触发模型对齐拒答
+// （实测 2026-12-09：reporter 会话 #2/#3/#12 收到原始目标后连续拒答）。
 func taskContextHeader(taskID int64, desc, goal string) string {
 	if desc == "" && goal == "" {
 		// No task context to show (interval/none fire, or a merged run that already
 		// embedded its per-task headers and cleared these fields).
 		return ""
 	}
+	desc = agent.NeutralizeForModel(desc)
+	goal = agent.NeutralizeForModel(goal)
 	if goal != "" {
 		return fmt.Sprintf("【任务 #%d %s（目标：%s）】", taskID, trunc(desc, 200), trunc(goal, 500))
 	}

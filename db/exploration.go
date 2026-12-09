@@ -1532,13 +1532,18 @@ WHERE exploration_id=$1 AND kind='intent' AND state IN ('open','running'))`, s.e
 	return exists, err
 }
 
-// HasOpenGoal reports whether this exploration still has any goal in state 'open'.
-// false ⇒ 所有目标已 met/abandoned（或本任务无目标）⇒ 进入 goalless（人工直投）分支：
-// planner 停跑，任务是否结束改由 frontier 是否抽干决定。met 与 abandoned 都算"已了结"。
+// HasOpenGoal reports whether this exploration still has any goal in state 'open'
+// that still needs pushing. 已被 challenge_goal 反证（payload["challenge"]）的
+// 目标不算：planner 已不再为它派意图，裁决权在人类手里，继续按 open 计会让
+// 「剩余目标全部存疑待裁决」的任务永远进不了 goalless 收尾分支，只能烧到
+// auto_idle 再被误判 timeout（任务 2，2026-12-09）。
+// false ⇒ 所有目标已 met/abandoned/challenged（或本任务无目标）⇒ 进入 goalless
+// （人工直投）分支：planner 停跑，任务是否结束改由 frontier 是否抽干决定。
 func (s *ExplorationStore) HasOpenGoal() (bool, error) {
 	var exists bool
 	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM exploration_nodes
-WHERE exploration_id=$1 AND kind='goal' AND state='open')`, s.expID).Scan(&exists)
+WHERE exploration_id=$1 AND kind='goal' AND state='open'
+  AND NOT (payload ? 'challenge'))`, s.expID).Scan(&exists)
 	return exists, err
 }
 

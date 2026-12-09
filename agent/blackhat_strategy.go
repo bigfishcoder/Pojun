@@ -536,29 +536,34 @@ func PrimitiveUnlock(t string) string { return primitiveUnlocks[t] }
 // 时退化。这里把「A×B→链」固化成确定性表：手里同时有 A 和 B 时直接给出可执行
 // 链建议，置顶到 war 链块——两个 Low 拼成一条 High，比再扫十个目录值钱。
 type chainCombo struct {
-	A, B  string
-	Chain string
+	A, B   string
+	Chain  string
+	Weight int // 预期收益权重：越高越优先（直接控制权 > 数据面 > 信息面）
 }
 
 var chainCombos = []chainCombo{
-	{PrimCred, PrimInternalNet, "凭据×内网 → 横向喷射（先低权后高权，逐跳推进）"},
-	{PrimLFI, PrimUpload, "文件读×上传点 → 读配置拿密钥 / 写配置转 RCE"},
-	{PrimSSRF, PrimToken, "SSRF×令牌 → 云元数据取 AK/SK 接管控制面"},
-	{PrimStoredSink, PrimOASTCallback, "存储入口×回调 → 二阶盲打收割"},
-	{PrimInfoLeak, PrimReverseSpec, "泄露×逆向规范 → 隐藏接口直打"},
-	{PrimFoothold, PrimCred, "立足点×凭据 → 凭据收割后横向"},
-	{PrimFoothold, PrimInternalNet, "立足点×内网可达 → 代理隧道进内网"},
-	{PrimUpload, PrimFoothold, "上传落点×立足点 → 落 WebShell 巩固"},
-	{PrimSSRF, PrimInternalNet, "SSRF×内网 → 打内网未授权组件"},
-	{PrimLFI, PrimCred, "文件读×凭据 → 读配置拿口令后复用"},
+	{PrimCred, PrimInternalNet, "凭据×内网 → 横向喷射（先低权后高权，逐跳推进）", 10},
+	{PrimFoothold, PrimCred, "立足点×凭据 → 凭据收割后横向", 9},
+	{PrimSSRF, PrimToken, "SSRF×令牌 → 云元数据取 AK/SK 接管控制面", 9},
+	{PrimLFI, PrimUpload, "文件读×上传点 → 读配置拿密钥 / 写配置转 RCE", 8},
+	{PrimUpload, PrimFoothold, "上传落点×立足点 → 落 WebShell 巩固", 8},
+	{PrimFoothold, PrimInternalNet, "立足点×内网可达 → 代理隧道进内网", 7},
+	{PrimSSRF, PrimInternalNet, "SSRF×内网 → 打内网未授权组件", 7},
+	{PrimLFI, PrimCred, "文件读×凭据 → 读配置拿口令后复用", 6},
+	{PrimStoredSink, PrimOASTCallback, "存储入口×回调 → 二阶盲打收割", 6},
+	{PrimInfoLeak, PrimReverseSpec, "泄露×逆向规范 → 隐藏接口直打", 5},
 }
 
-// SynthesizeCombos 返回手里原语能组成的确定性链（去重、按表序）。
+// SynthesizeCombos 返回手里原语能组成的确定性链（去重、按预期收益降序）。
 func SynthesizeCombos(have map[string]bool) []string {
 	if len(have) == 0 {
 		return nil
 	}
-	var out []string
+	type hit struct {
+		chain  string
+		weight int
+	}
+	var hits []hit
 	seen := map[string]bool{}
 	for _, c := range chainCombos {
 		if !have[c.A] || !have[c.B] {
@@ -568,7 +573,13 @@ func SynthesizeCombos(have map[string]bool) []string {
 			continue
 		}
 		seen[c.Chain] = true
-		out = append(out, c.Chain)
+		hits = append(hits, hit{c.Chain, c.Weight})
+	}
+	// 按权重降序：直接控制权（凭据×内网）排在信息面（泄露×逆向）前面。
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].weight > hits[j].weight })
+	out := make([]string, len(hits))
+	for i, h := range hits {
+		out[i] = h.chain
 	}
 	return out
 }

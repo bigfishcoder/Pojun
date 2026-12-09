@@ -102,6 +102,27 @@ func TestRepeatedScanDoesNotExtendForever(t *testing.T) {
 	}
 }
 
+// 利用类意图的多步验证天然有更长的"只探测不写回"阶段：基础阈值 +2。
+// 侦察/逆向保持默认，避免全局放宽导致空转成本回升。
+func TestExploitRoleExtendsIdleThreshold(t *testing.T) {
+	exploit := newIdleStopper(nil, "exploit")
+	ageStopper(exploit, time.Hour)
+	exploit.mu.Lock()
+	th := exploit.thresholdLocked()
+	exploit.mu.Unlock()
+	if th != idleStopRounds+2 {
+		t.Fatalf("exploit 阈值 = %d, want %d", th, idleStopRounds+2)
+	}
+	recon := newIdleStopper(nil, "recon")
+	ageStopper(recon, time.Hour)
+	recon.mu.Lock()
+	th = recon.thresholdLocked()
+	recon.mu.Unlock()
+	if th != idleStopRounds {
+		t.Fatalf("recon 阈值 = %d, want %d", th, idleStopRounds)
+	}
+}
+
 func TestPreventRoundsMoveWithExtension(t *testing.T) {
 	s := newIdleStopper(nil)
 	s.value.score = idleStopValueHigh

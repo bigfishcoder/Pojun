@@ -125,6 +125,22 @@ func resolveArtifactPath(taskRoot, runDir, relPath string) (string, error) {
 		return "", fmt.Errorf("path 必须是相对路径（相对 runDir 或任务根）")
 	}
 	abs := filepath.Join(runDir, clean)
+	// 兼容 worker 把 runDir 的目录名又写进相对路径的常见错误：
+	// runDir=.../i1015，relPath=i1015/upload.txt → 文件实际在 runDir/upload.txt。
+	// 只在原路径不存在、且第一段恰等于 runDir 的 basename 时回退一次，
+	// 不改动路径边界校验，也不会把正常相对路径误解析。
+	if _, statErr := os.Stat(abs); os.IsNotExist(statErr) {
+		base := filepath.Base(filepath.Clean(runDir))
+		prefix := base + string(filepath.Separator)
+		if base != "." && base != ".." && strings.HasPrefix(clean, prefix) {
+			if trimmed := strings.TrimPrefix(clean, prefix); trimmed != "" {
+				alt := filepath.Join(runDir, trimmed)
+				if _, altErr := os.Stat(alt); altErr == nil {
+					abs = alt
+				}
+			}
+		}
+	}
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = resolved
 	}

@@ -216,8 +216,10 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 				code("honeypot_guard", "蜜罐反制防护", honeypotCountermeasureGuidance),
 			)
 		case "reporter":
+			// reporter 只写报告，不需要作战口径（「拿下控制权」对 Gemini 等强对齐
+			// 模型是拒答触发器，实测 2026-12-09 会话 #11）；保留产出卫生与报告纪律。
 			out = append(out,
-				code("engagement_framing", "交战框定", engagementFraming),
+				code("output_hygiene", "产出卫生", outputHygiene),
 				code("src_report_annex", "SRC 报告附录", srcReportAnnex),
 			)
 		case "retester":

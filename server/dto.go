@@ -231,6 +231,15 @@ type GoalDTO struct {
 	// prove_goal 的逐条证据链。报告与界面据此区分「被证明」和「被声称」。
 	Unverified       bool   `json:"unverified,omitempty"`
 	UnverifiedReason string `json:"unverified_reason,omitempty"`
+	// Challenged（v6.1）：planner 已提交目标反证，等待人类裁决；人类修改目标后
+	// payload 被重写，标记自动消失。
+	Challenged      bool   `json:"challenged,omitempty"`
+	ChallengeReason string `json:"challenge_reason,omitempty"`
+	// 反证详情：让人类在总览里直接看到「为什么存疑、试过什么、建议怎么改」，
+	// 而不是只有一个 hover 才显示的 reason。
+	ChallengeEvidenceIDs      []int64 `json:"challenge_evidence_ids,omitempty"`
+	ChallengeExhaustedPaths   string  `json:"challenge_exhausted_paths,omitempty"`
+	ChallengeProposedRevision string  `json:"challenge_proposed_revision,omitempty"`
 }
 
 func goalDTO(n *db.Node) GoalDTO {
@@ -239,17 +248,37 @@ func goalDTO(n *db.Node) GoalDTO {
 		VulnClass        string `json:"vulnclass"`
 		Unverified       bool   `json:"unverified"`
 		UnverifiedReason string `json:"unverified_reason"`
+		Challenge        *struct {
+			Reason           string  `json:"reason"`
+			EvidenceIDs      []int64 `json:"evidence_ids"`
+			ExhaustedPaths   string  `json:"exhausted_paths"`
+			ProposedRevision string  `json:"proposed_revision"`
+		} `json:"challenge"`
 	}
 	_ = json.Unmarshal(n.Payload, &p)
+	challengeReason := ""
+	var challengeEvidence []int64
+	var challengeExhausted, challengeRevision string
+	if p.Challenge != nil {
+		challengeReason = p.Challenge.Reason
+		challengeEvidence = p.Challenge.EvidenceIDs
+		challengeExhausted = p.Challenge.ExhaustedPaths
+		challengeRevision = p.Challenge.ProposedRevision
+	}
 	return GoalDTO{
-		ID:               i64s(n.ID),
-		Text:             p.Text,
-		VulnClass:        p.VulnClass,
-		Unverified:       p.Unverified,
-		UnverifiedReason: p.UnverifiedReason,
-		State:            n.State,
-		Origin:           n.Origin,
-		TS:               rfc3339(n.CreatedAt),
+		ID:                        i64s(n.ID),
+		Text:                      p.Text,
+		VulnClass:                 p.VulnClass,
+		Unverified:                p.Unverified,
+		UnverifiedReason:          p.UnverifiedReason,
+		Challenged:                p.Challenge != nil,
+		ChallengeReason:           challengeReason,
+		ChallengeEvidenceIDs:      challengeEvidence,
+		ChallengeExhaustedPaths:   challengeExhausted,
+		ChallengeProposedRevision: challengeRevision,
+		State:                     n.State,
+		Origin:                    n.Origin,
+		TS:                        rfc3339(n.CreatedAt),
 	}
 }
 

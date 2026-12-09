@@ -84,6 +84,8 @@ export default function SystemSettingsPage() {
   // B10:压缩器钉住的 LLM 配置。"0"=跟随规划器(历史行为)。选项来自 LLM 配置列表,
   // 加载失败时不挡页面,只显示「跟随规划器」一项。
   const [compactorProfile, setCompactorProfile] = React.useState("0");
+  // 高级模型咨询（consult_model）钉住的 LLM 配置。"0"=回退全局默认配置。
+  const [sparringProfile, setSparringProfile] = React.useState("0");
   const [llmProfileOpts, setLlmProfileOpts] = React.useState<{ id: string; name: string }[]>([]);
   // 操作约束注入范围(默认都开)。
   const [injectPlanner, setInjectPlanner] = React.useState(true);
@@ -118,6 +120,7 @@ export default function SystemSettingsPage() {
     setCompactionTimeout(String(s.compaction_timeout_seconds ?? 0));
     setCompactionMembers(String(s.compaction_max_members ?? 0));
     setCompactorProfile(String(s.compactor_profile_id ?? 0));
+    setSparringProfile(String(s.sparring_profile_id ?? 0));
     setInjectPlanner(s.constraints_inject_planner !== false);
     setInjectWorker(s.constraints_inject_worker !== false);
     setNoaCompaction(!!s.noa_compaction);
@@ -430,6 +433,23 @@ export default function SystemSettingsPage() {
       })
       .catch((e) => {
         setCompactorProfile(prev); // revert on failure
+        toast.error(`保存失败：${(e as Error).message}`);
+      });
+  };
+
+  // 高级模型咨询（consult_model）钉住的配置，onValueChange 即存。consultModel
+  // 每次调用实时读设置，保存后下一次咨询即生效，无需重建任务 agent。
+  const saveSparringProfile = (v: string) => {
+    const prev = sparringProfile;
+    setSparringProfile(v);
+    api
+      .setSettings({ sparring_profile_id: Number(v) })
+      .then((s) => {
+        apply(s);
+        toast.success(Number(v) > 0 ? "已保存咨询模型（下次咨询即生效）" : "已恢复咨询模型跟随全局默认");
+      })
+      .catch((e) => {
+        setSparringProfile(prev); // revert on failure
         toast.error(`保存失败：${(e as Error).message}`);
       });
   };
@@ -1438,6 +1458,45 @@ export default function SystemSettingsPage() {
                 时自动落回跟随规划器；额度耗尽按绑定语义直接失败（换配置或改回「跟随规划器」）。
               </span>
             </div>
+          </CardContent>
+        </Card>
+
+        {/* 高级模型咨询（v6.4）：planner 的 consult_model 用第二个模型做 review/discuss。
+            与上下文压缩无关，独立成卡。 */}
+        <Card className="order-33">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldAlertIcon className="size-4" />
+              高级模型咨询
+            </CardTitle>
+            <CardDescription>
+              planner 的 consult_model 工具会问第二个模型：<b>review</b> 让它在目标方蓝队视角挑刺，
+              <b>discuss</b> 与它同侧推演。换一个模型能跳出 planner 自身的假设框架。
+              <br />
+              咨询内容发出前会脱敏（域名/IP/凭据替换，技术语义保留）；咨询模型拒答按失败处理，
+              不会把拒答当成建议回灌 planner。钉住的配置被删/无 Key 时回退全局默认。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center gap-2">
+            <Label htmlFor="sparring-profile" className="w-40 text-sm">
+              咨询模型
+            </Label>
+            <Select value={sparringProfile} onValueChange={saveSparringProfile}>
+              <SelectTrigger id="sparring-profile" className="w-72">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">跟随全局默认（默认）</SelectItem>
+                {llmProfileOpts.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className="text-muted-foreground text-xs">
+              建议选与 planner 不同厂商的模型以引入不同推理路径。保存后下一次咨询即生效。
+            </span>
           </CardContent>
         </Card>
 

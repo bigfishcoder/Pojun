@@ -5,13 +5,13 @@ package agent
 //
 // 八个块（按优先级排列，预算吃紧时从后往前截断）：
 //
-//	画像   archetype      目标技术栈 → 该用哪套战法
 //	跳板   footholds      已拿到的 WebShell/C2/持久化/立足原语
-//	树     attack_tree    攻击树各态计数 + 活跃节点与 ROI 排行
-//	弹药   ammunition    未消费的凭据/令牌/内网/逆向规范
-//	链     chains        可立即组合的多跳杀链建议
+//	链     chains        可立即组合的多跳杀链建议（P0：两个 Low 拼成一条 High）
 //	阻断   blockers      法医级失败根因 + 架构级绕过菜单
 //	阶梯   escalations   在跑方向的时间阶梯（纠偏/换角度/拆链/停车）
+//	画像   archetype      目标技术栈 → 该用哪套战法
+//	树     attack_tree    攻击树各态计数 + 活跃节点与 ROI 排行
+//	弹药   ammunition    未消费的凭据/令牌/内网/逆向规范
 //	证伪   refuted       已证伪的 (资产×维度)，无新证据不许重试
 //
 // 所有内容都是确定性计算，不消耗 LLM 调用；模型醒来第一屏就是这些东西。
@@ -37,6 +37,13 @@ type warSituation struct {
 	Escalations []string
 	Refuted     []string
 	Topology    []string
+	// 问题层（v6）：异常账本（未解释的矛盾）与根因账本（设计缺陷分布）。
+	// 这两块回答的不是"打哪里/有什么/哪里不通"，而是"哪里说不通/这类问题
+	// 还在哪些面上有投影"——原创问题与新方向的原料。
+	Anomalies  []string
+	RootCauses []string
+	// 方法层（v6.1）：可迁移的技术手法（适用条件 + 步骤 + 成功信号）。
+	Techniques []string
 }
 
 // hasContent 判断快照是否为空（空则整块不渲染，省字节）。
@@ -45,7 +52,8 @@ func (w *warSituation) hasContent() bool {
 		return false
 	}
 	return len(w.Archetypes)+len(w.Footholds)+len(w.Tree)+len(w.Ammo)+
-		len(w.Chains)+len(w.Blockers)+len(w.Escalations)+len(w.Refuted)+len(w.Topology) > 0
+		len(w.Chains)+len(w.Blockers)+len(w.Escalations)+len(w.Refuted)+len(w.Topology)+
+		len(w.Anomalies)+len(w.RootCauses)+len(w.Techniques) > 0
 }
 
 // buildWarSituation 汇总本任务的作战态势。任何一路读失败都只是让对应块为空，
@@ -112,6 +120,15 @@ func (t *ToolSet) buildWarSituation() *warSituation {
 
 	// ⑩ 技术栈画像：从资产指纹与端口推断。
 	w.Archetypes = t.detectTaskArchetypes()
+
+	// ⑫ 问题层（v6）：未解释异常 + 根因分布。异常是"矛盾"的记忆，根因是
+	// "设计缺陷"的记忆——planner 从缺口提问之外的第二种问题来源。
+	w.Anomalies = renderAnomalyBrief(t)
+	w.RootCauses = renderRootCauseBrief(t)
+
+	// ⑬ 方法层（v6.1）：可迁移手法。让每个新意图都能看到本任务已经攒下的
+	// 方法论，避免重复发明同一套 payload。
+	w.Techniques = renderTechniqueBrief(t)
 
 	// ⑪ 僵局反刍提示（Synthesis Round 的确定性触发）：
 	// 多条链同时被阻断、或有链已到停车档时，最危险的行为是"换条路继续试"。
@@ -189,11 +206,12 @@ func renderAttackTreeBrief(nodes []*db.Node, prims []*db.Node) []string {
 	}
 	counts := map[string]int{}
 	type activeRow struct {
-		id   int64
-		tier string
-		roi  float64
-		text string
-		miss string
+		id      int64
+		tier    string
+		surface string
+		roi     float64
+		text    string
+		miss    string
 	}
 	var rows []activeRow
 	for _, n := range nodes {
@@ -207,11 +225,12 @@ func renderAttackTreeBrief(nodes []*db.Node, prims []*db.Node) []string {
 		switch n.State {
 		case db.StateAttackActive, db.StateAttackParked, db.StateAttackProposed:
 			rows = append(rows, activeRow{
-				id:   n.ID,
-				tier: tier,
-				roi:  roi,
-				text: textOf(pl["title"]),
-				miss: textOf(pl["missing_prereq"]),
+				id:      n.ID,
+				tier:    tier,
+				surface: strings.ToLower(textOf(pl["surface"])),
+				roi:     roi,
+				text:    textOf(pl["title"]),
+				miss:    textOf(pl["missing_prereq"]),
 			})
 		}
 	}
@@ -233,6 +252,11 @@ func renderAttackTreeBrief(nodes []*db.Node, prims []*db.Node) []string {
 			break
 		}
 		line := fmt.Sprintf("#%d[%s] %s", r.id, NormalizeTier(r.tier), clipText(r.text, 26))
+		// 机制节点（surface=mechanism）单独打标：它承载的是"系统隐含规则"的
+		// 假设，不是一条打击路径——planner 看到它就该想到派生边界探测。
+		if r.surface == "mechanism" {
+			line = fmt.Sprintf("#%d[机制] %s", r.id, clipText(r.text, 26))
+		}
 		if r.miss != "" {
 			line += " 缺:" + clipText(r.miss, 18)
 			if unlock := prereqSatisfiedBy(r.miss, avail); unlock != "" {
@@ -280,12 +304,18 @@ func prereqSatisfiedBy(missing string, avail map[string]bool) string {
 	return ""
 }
 
+// ammoPriority 是原语在弹药/工具块里的展示优先级：直接换身份/精确打击 >
+// 内网与云面 > 读配置/落点 > 立足 > 拼面。数字越小越优先；未列出的类型
+// 落到默认档 9。planner 的弹药块与 worker 的原语池共用这一张表。
+var ammoPriority = map[string]int{
+	PrimCred: 0, PrimToken: 1, PrimReverseSpec: 2,
+	PrimSSRF: 3, PrimOASTCallback: 3,
+	PrimLFI: 4, PrimUpload: 4, PrimInternalNet: 4,
+	PrimFoothold: 5, PrimInfoLeak: 6, PrimStoredSink: 7, PrimWAFBypass: 8,
+}
+
 // renderAmmunitionBrief 输出未消费的高价值原语。
 func renderAmmunitionBrief(nodes []*db.Node) []string {
-	priority := map[string]int{
-		PrimCred: 0, PrimToken: 1, PrimReverseSpec: 2, PrimOASTCallback: 3,
-		PrimInternalNet: 4, PrimFoothold: 5, PrimInfoLeak: 6, PrimStoredSink: 7,
-	}
 	type row struct {
 		rank int
 		id   int64
@@ -301,7 +331,7 @@ func renderAmmunitionBrief(nodes []*db.Node) []string {
 		if pt == "" {
 			continue
 		}
-		r, ok := priority[pt]
+		r, ok := ammoPriority[pt]
 		if !ok {
 			r = 9
 		}
@@ -335,7 +365,9 @@ func synthesizeChainBrief(prims []*db.Node) []string {
 	have := map[string][]*db.Node{}
 	haveSet := map[string]bool{}
 	for _, n := range prims {
-		if n.State == db.StatePrimitiveInvalidated {
+		// 已消费（用掉）与已失效的原语都不能再参与组合建议——否则 planner 会
+		// 反复看到「用凭据横向」这类已经执行过的链，浪费一轮决策。
+		if n.State == db.StatePrimitiveConsumed || n.State == db.StatePrimitiveInvalidated {
 			continue
 		}
 		pl := decodeNodePayload(n)
@@ -367,10 +399,14 @@ func synthesizeChainBrief(prims []*db.Node) []string {
 		}
 	}
 
-	// 确定性组合优先：两个原语相乘比单原语下一跳更值钱（最多占 1 条，其余
-	// 配额留给具体节点的单原语链）。
+	// 确定性组合优先：两个原语相乘比单原语下一跳更值钱。最多占 2 条（高权重
+	// 组合往往同时存在，如「凭据×内网」+「立足点×凭据」），其余配额留给具体
+	// 节点的单原语链。
 	if combos := SynthesizeCombos(haveSet); len(combos) > 0 {
 		add("[组合] " + combos[0])
+		if len(combos) > 1 {
+			add("[组合] " + combos[1])
+		}
 	}
 
 	// 逆向规范优先级最高：拿到的是「可直接精确打击」的能力。
@@ -685,23 +721,10 @@ func (t *ToolSet) detectTaskArchetypes() []string {
 	return DetectArchetypes(techs, ports, urls)
 }
 
-// renderIndex 把快照渲染成黑板 Index 片段。full=false 时只输出 P0 块，
-// true 时输出 P0+P1+P2。分两段是为了让黑板按预算分级展开：
-// P0（跳板/阻断/阶梯）永不被裁剪，P1/P2 在预算宽松时才追加。
-func (w *warSituation) renderIndex(textCap int, full bool) string {
-	if !w.hasContent() {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString(w.renderP0(textCap))
-	if full {
-		b.WriteString(w.renderP1(textCap))
-	}
-	return b.String()
-}
-
-// renderP0 渲染最高优先级块：跳板、阻断、阶梯。
-// 这三类直接决定"下一步该干什么"，任何预算下都不能省。
+// renderP0 渲染最高优先级块：跳板、阻断、阶梯、链。
+// 这四类直接决定"下一步该干什么"，任何预算下都不能省。链块（原语组合）是
+// 「两个 Low 拼成一条 High」的确定性建议，与跳板/阻断同级——放在 P1 会被
+// 56 字符截到只剩一条，planner 看不到第二条组合机会。
 func (w *warSituation) renderP0(textCap int) string {
 	var b strings.Builder
 	capText := func(s string, n int) string { return clipText(s, indexCap(textCap, n)) }
@@ -714,10 +737,19 @@ func (w *warSituation) renderP0(textCap int) string {
 	if len(w.Escalations) > 0 {
 		b.WriteString("阶梯: " + capText(strings.Join(w.Escalations, " | "), 110) + "\n")
 	}
+	if len(w.Chains) > 0 {
+		// 链块是「两个 Low 拼成一条 High」的确定性建议，150 字符只够显示 2 条；
+		// 扩到 300 让 planner 每轮至少看到 4–5 条组合机会，避免只盯着第一条。
+		b.WriteString("链: " + capText(strings.Join(w.Chains, " | "), 300) + "\n")
+	}
+	// 异常块放 P0：未解释的矛盾是原创问题的原料，不能像 P1 那样被预算挤掉。
+	if len(w.Anomalies) > 0 {
+		b.WriteString("异常: " + capText(strings.Join(w.Anomalies, " | "), 120) + "\n")
+	}
 	return b.String()
 }
 
-// renderP1 渲染战略块：画像、攻击树、弹药、原语链、拓扑、证伪。
+// renderP1 渲染战略块：画像、攻击树、弹药、拓扑、证伪。
 func (w *warSituation) renderP1(textCap int) string {
 	var b strings.Builder
 	capText := func(s string, n int) string { return clipText(s, indexCap(textCap, n)) }
@@ -727,22 +759,44 @@ func (w *warSituation) renderP1(textCap int) string {
 			names = append(names, ArchetypeLabel(a))
 		}
 		line := "画像: " + strings.Join(names, " + ")
-		if pb := ArchetypePlaybook(w.Archetypes[0]); pb != "" {
-			line += " ▸ " + capText(pb, 100)
+		// 多画像目标（如 Java 企业栈 + SPA/API）需要两套战法：只显示第一个画像的
+		// playbook 会让 planner 漏掉另一条主战线。拼接前两个画像的关键动作，
+		// 各截 36 字符——P1 预算有限，取前段足够点出主攻方向。
+		var pbs []string
+		for i, a := range w.Archetypes {
+			if i >= 2 {
+				break
+			}
+			if pb := ArchetypePlaybook(a); pb != "" {
+				pbs = append(pbs, clipText(pb, 36))
+			}
+		}
+		if len(pbs) > 0 {
+			line += " ▸ " + strings.Join(pbs, " / ")
 		}
 		b.WriteString(line + "\n")
 	}
 	if len(w.Tree) > 0 {
-		b.WriteString(capText(strings.Join(w.Tree, " | "), 140) + "\n")
+		// 树块固定 100 字符（不随 P1 的 56 压缩）：head 计数 + 2 个 ROI 节点，
+		// 是 planner 判断「哪条链推进到哪」的直接依据。P1 预算吃紧时整块被丢，
+		// 不存在再压一层的需求。
+		b.WriteString(clipText(strings.Join(w.Tree, " | "), 100) + "\n")
 	}
 	if len(w.Ammo) > 0 {
-		b.WriteString("弹药: " + capText(strings.Join(w.Ammo, " | "), 120) + "\n")
-	}
-	if len(w.Chains) > 0 {
-		b.WriteString("链: " + capText(strings.Join(w.Chains, " | "), 150) + "\n")
+		// 弹药块固定 80 字符（不随 P1 的 56 压缩）：未消费的凭据/令牌/SSRF 是
+		// 「下一步能打什么」的直接答案，56 字符只显示 1-2 条，会漏掉高价值弹药。
+		b.WriteString("弹药: " + clipText(strings.Join(w.Ammo, " | "), 80) + "\n")
 	}
 	if len(w.Topology) > 0 {
-		b.WriteString(capText(strings.Join(w.Topology, " | "), 100) + "\n")
+		// 拓扑块固定 120 字符：同 IP 旁站/同栈簇/同 favicon 是攻击面扩展的边，
+		// 80 字符只显示 1–2 条，worker 与 planner 都会漏掉其余线索。
+		b.WriteString(clipText(strings.Join(w.Topology, " | "), 120) + "\n")
+	}
+	if len(w.RootCauses) > 0 {
+		b.WriteString("根因: " + capText(strings.Join(w.RootCauses, " | "), 90) + "\n")
+	}
+	if len(w.Techniques) > 0 {
+		b.WriteString("手法: " + capText(strings.Join(w.Techniques, " | "), 100) + "\n")
 	}
 	if len(w.Refuted) > 0 {
 		b.WriteString("证伪: " + capText(strings.Join(w.Refuted, " | "), 90) + "\n")

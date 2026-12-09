@@ -721,6 +721,7 @@ func TestDiffResponsesUserAgentHeaderPriorityE2E(t *testing.T) {
 	if err != nil {
 		t.Skip("未找到 bash")
 	}
+	requireBashForWindowsPaths(t)
 	dir := t.TempDir()
 	ts := &ToolSet{}
 	tool := ts.diffResponses()
@@ -784,6 +785,7 @@ func TestDiffResponsesUserAgentEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Skip("未找到 bash")
 	}
+	requireBashForWindowsPaths(t)
 	dir := t.TempDir()
 	ts := &ToolSet{}
 	tool := ts.diffResponses()

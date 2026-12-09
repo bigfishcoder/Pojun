@@ -604,6 +604,13 @@ export interface TaskGoal {
   state: string; // GoalState
   origin?: string;
   ts: string;
+  // v6.1 目标反证：planner 提交反证后置 true，等待人类修改/删除目标。
+  challenged?: boolean;
+  challenge_reason?: string;
+  // 反证详情：为什么存疑、试过哪些路径、planner 建议怎么改。
+  challenge_evidence_ids?: number[];
+  challenge_exhausted_paths?: string;
+  challenge_proposed_revision?: string;
 }
 
 // 约束管理卡片用的操作约束(allow=允许 / deny=禁止)。
@@ -1325,6 +1332,9 @@ export interface Settings {
   // B10:压缩器钉住的 LLM 配置 id。0/未设置=跟随任务链上的规划器配置（历史行为）；
   // >0=压缩调用永远跑在指定配置上，不参与任务链轮转。
   compactor_profile_id?: number;
+  // 高级模型咨询（planner 的 consult_model）钉住的 LLM 配置 id。0/未设置=回退全局
+  // 默认配置；>0=review/discuss 永远用这个配置。
+  sparring_profile_id?: number;
   // 任务并发上限:同时「运行中」的任务数上限。关闭=不限;开启后新建任务超限则排队,有空位自动启动。
   task_concurrency_enabled?: boolean; // 默认 false
   task_concurrency_limit?: number; // 开启后默认 5

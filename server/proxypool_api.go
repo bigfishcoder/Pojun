@@ -171,6 +171,10 @@ func (s *Server) applyProxyPool(st proxyPoolState) error {
 	// 否则页面保存后 settings 里还是旧快照，重启会恢复到不一致的状态。
 	s.m.persistProxyBreaks()
 	s.refreshAgentsForEgressChange()
+	// browser MCP 的 --proxy-server 是烤进 MCP 配置里的：池条目变了（mihomo
+	// 重启换端口、手工改条目）不同步就会一直指向旧端口，实测任务 3 里 browser
+	// MCP 挂在 43307（已死）而池早已切到 45565。
+	s.m.syncBrowserMCPProxy()
 	return nil
 }
 

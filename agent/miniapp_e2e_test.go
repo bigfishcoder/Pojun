@@ -21,6 +21,7 @@ func TestMiniProgramEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Skip("bash not available")
 	}
+	requireBashForWindowsPaths(t)
 	root := t.TempDir()
 	runDir := filepath.Join(root, "tasks", "1", "i1")
 	uploads := filepath.Join(root, "tasks", "1", "uploads")

@@ -121,9 +121,16 @@ func TestPipArgvIncludesProxy(t *testing.T) {
 	}
 }
 
-// TestPipArgvWithIndex 校验镜像 index 以 --index-url 拼进 --pip-args。这是
-// 国内直连 PyPI 卡死（uv SYN-SENT）的修复核心：只设 PIP_INDEX_URL 环境变量
-// 对 pipx 内部 uv 不生效，必须显式 --index-url。
+// TestPipArgvWithIndex 校验镜像 index 被显式下发给 pip。这是国内直连 PyPI
+// 卡死（uv SYN-SENT）的修复核心：只设 PIP_INDEX_URL 环境变量对 pipx 内部 uv
+// 不生效，必须显式 --index-url。
+//
+// 两条通道的拼法不同，断言不能绑死其中一种：
+//   - pipx 通道: --pip-args=--no-cache-dir --index-url=<idx>
+//   - pip 回落:  --index-url <idx>
+//
+// 之前只认等号形式，在有 pipx 的 Linux 上必过、在无 pipx 的机器（如 Windows
+// 开发机）上必挂——那测的是宿主环境，不是被测行为。
 func TestPipArgvWithIndex(t *testing.T) {
 	w, ok := hosttools.Lookup("wafw00f")
 	if !ok {
@@ -135,8 +142,8 @@ func TestPipArgvWithIndex(t *testing.T) {
 	}
 	argv := pipArgvWithIndex(w, "", idx)
 	joined := strings.Join(argv, " ")
-	if !strings.Contains(joined, "--index-url="+idx) {
-		t.Errorf("index 未拼进 --pip-args: %v", argv)
+	if !strings.Contains(joined, "--index-url="+idx) && !strings.Contains(joined, "--index-url "+idx) {
+		t.Errorf("index 未下发给 pip（pipx 用 --index-url=，pip 用 --index-url 空格）: %v", argv)
 	}
 	// 留空时不应出现 --index-url。
 	if strings.Contains(strings.Join(pipArgvWithIndex(w, "", ""), " "), "--index-url") {

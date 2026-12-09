@@ -903,15 +903,54 @@ func (s *Server) pgSaveMCP(w http.ResponseWriter, r *http.Request) {
 	// On initial add, auto-discover + cache the tool list so the UI shows it right
 	// away (bounded so a slow/broken server can't hang the request). Skipped on
 	// plain updates (e.g. enable toggles) to avoid re-spawning the server each time.
+	//
+	// 发现失败不能静默：保存成功但连不上时，前端原本只弹「已添加」，用户以为配好
+	// 了，实际卡片是「异常」。这里把脱敏后的失败原因回传，前端据此提示。
+	warning := ""
 	if isNew && m.Enabled {
 		m.ID = id
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-		if derr := s.discoverAndCacheMCP(ctx, &m); derr != nil {
+		// manual=true：刚添加就是一次显式连接，不能被历史失败冷却跳过。
+		if derr := s.discoverAndCacheMCP(ctx, &m, true); derr != nil {
 			log.Printf("[mcp] %s 添加后工具发现失败: %v", m.Name, derr)
+			warning = mcpReachabilityHint(&m, derr)
 		}
 		cancel()
 	}
-	writeJSON(w, 200, map[string]any{"id": id})
+	writeJSON(w, 200, map[string]any{"id": id, "warning": warning})
+}
+
+// mcpReachabilityHint 把常见的「连不上」翻译成可执行的下一步，避免用户对着
+// `connect: connection refused` 猜。未知错误原样返回脱敏后的原因。
+func mcpReachabilityHint(m *db.MCPServer, cause error) string {
+	msg := redactMCPError(m, cause)
+	host := ""
+	if m.URL != "" {
+		if u, err := url.Parse(m.URL); err == nil {
+			host = u.Hostname()
+		}
+	}
+	safeURL := redactMCPURL(m.URL)
+	local := host == "127.0.0.1" || host == "::1" || host == "localhost"
+	// sse 是一条容易走错的路：服务已起来、端口也在听，但只提供 Streamable HTTP
+	// 时，GET /sse 会 404/405 或直接拒连，导致用户误以为服务没开。
+	transportHint := ""
+	if m.Transport == "sse" {
+		transportHint = "；若服务已启动仍失败，确认它是否只提供 Streamable HTTP——那就把传输方式改成 http（/mcp 端点）"
+	}
+	switch {
+	case local && strings.Contains(msg, "connection refused"):
+		return fmt.Sprintf("已保存，但 %s 上没有服务在监听：先把对应的本地服务起起来（%s），再点该卡片的「刷新」%s。原始错误：%s",
+			safeURL, m.Name, transportHint, msg)
+	case strings.Contains(msg, "connection refused"):
+		return "已保存，但目标拒绝连接：确认服务端已启动、端口对外开放" + transportHint + "。原始错误：" + msg
+	case strings.Contains(msg, "no such host") || strings.Contains(msg, "server misbehaving"):
+		return "已保存，但域名解析失败：检查 URL 拼写与 DNS。原始错误：" + msg
+	case strings.Contains(msg, "certificate"):
+		return "已保存，但 TLS 证书校验失败：自签证书可勾选「跳过证书校验」后重试。原始错误：" + msg
+	default:
+		return "已保存，但工具发现失败" + transportHint + "：" + msg
+	}
 }
 
 func (s *Server) pgDeleteMCP(w http.ResponseWriter, r *http.Request) {
@@ -953,7 +992,8 @@ func (s *Server) pgRefreshMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	if err := s.discoverAndCacheMCP(ctx, target); err != nil {
+	// manual=true：用户点「刷新」就是一次显式重试，必须绕过失败冷却。
+	if err := s.discoverAndCacheMCP(ctx, target, true); err != nil {
 		writeErr(w, 502, "工具发现失败："+err.Error())
 		return
 	}

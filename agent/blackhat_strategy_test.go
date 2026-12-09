@@ -186,7 +186,9 @@ func TestBlackboardWarBlocksPrecedence(t *testing.T) {
 	}
 }
 
-// 快照渲染的 P0/P1 分段必须不重叠：P0 不carrying P1 的内容，反之亦然。
+// 快照渲染的 P0/P1 分段必须不重叠：P0 不携带 P1 的内容，反之亦然。
+// 链块（原语组合）已提到 P0——它是「两个 Low 拼成一条 High」的确定性建议，
+// 与跳板/阻断同级，放在 P1 会被 56 字符截到只剩一条。
 func TestWarSituationRenderSplit(t *testing.T) {
 	w := &warSituation{
 		Footholds: []string{"立足点#3 10.0.1.5"},
@@ -197,11 +199,11 @@ func TestWarSituationRenderSplit(t *testing.T) {
 	if !strings.Contains(p0, "跳板") {
 		t.Fatal("P0 应含跳板块")
 	}
-	if strings.Contains(p0, "逆向直打") {
-		t.Fatal("P0 不应携带 P1 的原语链")
+	if !strings.Contains(p0, "逆向直打") {
+		t.Fatal("P0 应含原语链（链块已提到 P0）")
 	}
-	if !strings.Contains(p1, "逆向直打") {
-		t.Fatal("P1 应含原语链")
+	if strings.Contains(p1, "逆向直打") {
+		t.Fatal("P1 不应重复携带原语链")
 	}
 	if (&warSituation{}).hasContent() {
 		t.Fatal("空快照不该有内容")

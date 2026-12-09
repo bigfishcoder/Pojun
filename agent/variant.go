@@ -72,11 +72,12 @@ func variantCandidates(taskID int64, rootDomain string, simhash int64, techs []s
 	return cands
 }
 
-// DispatchVariantIntests 派发变体验证意图族（报告回调调用）。
+// DispatchVariantIntents 派发变体验证意图族（报告回调调用）。
 // 门禁：开关开 + severity≥high + evidence 含机验 PASS 标记 + 有绑定资产；
-// 候选 = 同簇端点（排除源资产），取 2 个；防重派复用 FindSimilarOpenIntent
-// （经 addOneIntent 的既有三闸）。返回派发数量与提示（进 finding 回执）。
-func DispatchVariantIntents(ts *ToolSet, vulnClass, severity, evidence string, findingNodeID, intentID int64, assetIDs []int64) (int, string) {
+// 候选 = 同簇端点 / 同技术栈 / 同根因跨面（v6，排除源资产），取 2 个；
+// 防重派复用 FindSimilarOpenIntent（经 addOneIntent 的既有三闸）。
+// 返回派发数量与提示（进 finding 回执）。
+func DispatchVariantIntents(ts *ToolSet, vulnClass, severity, evidence, rootCauseClass string, findingNodeID, intentID int64, assetIDs []int64) (int, string) {
 	if VariantIntentsEnabledFn == nil || !VariantIntentsEnabledFn() {
 		return 0, ""
 	}
@@ -87,7 +88,7 @@ func DispatchVariantIntents(ts *ToolSet, vulnClass, severity, evidence string, f
 	if marker == "" {
 		return 0, "" // 没有机验证据不派变体——先做程序化验证
 	}
-	if FindingAssetInfoFn == nil || SimilarEndpointsFn == nil || ts == nil {
+	if FindingAssetInfoFn == nil || ts == nil {
 		return 0, ""
 	}
 	findingID := findingNodeID
@@ -96,6 +97,14 @@ func DispatchVariantIntents(ts *ToolSet, vulnClass, severity, evidence string, f
 		return 0, ""
 	}
 	cands := variantCandidates(ts.taskID, rootDomain, simhash, techs, srcAssetID)
+	// 同根因跨面（v6）：SimHash/技术栈候选是"几何邻近"，根因候选是"因果邻近"。
+	// 同一设计缺陷往往在同一系统的多个面上各有投影（管理面/API 面/内网面），
+	// 候选不足 2 条时补一条，避免只做同簇扩散。
+	if len(cands) < 2 && rootCauseClass != "" && rootCauseClass != RCAOther {
+		if a, ok := rootCauseFaceCandidate(ts, rootDomain, assetIDs); ok {
+			cands = append(cands, variantCandidate{asset: *a, kind: "root_cause_face"})
+		}
+	}
 	if len(cands) == 0 {
 		return 0, ""
 	}
@@ -115,6 +124,10 @@ func DispatchVariantIntents(ts *ToolSet, vulnClass, severity, evidence string, f
 			summary = "变体验证：在 " + label + " 复现 " + vulnClass + " 同模式（同技术栈资产）"
 			hypothesis = "同技术栈（" + strings.Join(techs, "/") + "）的资产常复用同一框架/实现，存在同漏洞变体"
 			criteria = "validate_finding 在该资产输出 pass 标记（同漏洞类同探针），或确认其实现不同/已修复并写回 fact"
+		case "root_cause_face":
+			summary = "同根因跨面验证：在 " + label + " 验证「" + RootCauseClassLabel(rootCauseClass) + "」类根因（" + vulnClass + " 的机制假设）"
+			hypothesis = "同一设计缺陷（根因类 " + rootCauseClass + "）通常在同一系统的多个面上各有投影；该资产属于同域另一面，可能存在同根因的不同入口"
+			criteria = "validate_finding 在该面输出同类根因的 pass 标记，或确认该面机制不同/已修复并写回 fact"
 		default:
 			summary = "变体验证：在 " + label + " 复现 " + vulnClass + " 同模式（同簇端点，SimHash 汉明距离 ≤6）"
 			hypothesis = "同 root_domain 下结构同模式的端点大概率复用同一实现，存在同漏洞变体"
@@ -138,9 +151,35 @@ func DispatchVariantIntents(ts *ToolSet, vulnClass, severity, evidence string, f
 		}
 	}
 	if dispatched > 0 {
-		notes = "已自动派发 " + itoaVariant(dispatched) + " 条同模式变体验证意图（SimHash 同簇 / 同技术栈）。" + notes
+		notes = "已自动派发 " + itoaVariant(dispatched) + " 条变体验证意图（同簇 / 同技术栈 / 同根因跨面）。" + notes
 	}
 	return dispatched, notes
+}
+
+// rootCauseFaceCandidate 找「同任务、同根域、尚未被本次 finding 覆盖」的一个
+// 服务资产，作为同根因跨面验证的落点。找不到返回 false（不硬凑）。
+func rootCauseFaceCandidate(ts *ToolSet, rootDomain string, findingAssetIDs []int64) (*db.Asset, bool) {
+	if ts == nil || ts.as == nil || ts.taskID <= 0 {
+		return nil, false
+	}
+	svcs, err := ts.as.QueryByTask(ts.taskID, "service", 300, 0)
+	if err != nil {
+		return nil, false
+	}
+	known := map[int64]bool{}
+	for _, id := range findingAssetIDs {
+		known[id] = true
+	}
+	for _, a := range svcs {
+		if a == nil || a.ID == 0 || known[a.ID] || strings.TrimSpace(a.URL) == "" {
+			continue
+		}
+		if rootDomain != "" && a.RootDomain != "" && a.RootDomain != rootDomain {
+			continue
+		}
+		return a, true
+	}
+	return nil, false
 }
 
 func itoaVariant(n int) string { return strconv.Itoa(n) }

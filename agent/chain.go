@@ -175,15 +175,102 @@ func (t *ToolSet) dispatchComboIntent(dim, name, summary string, assetIDs []int6
 				it.ParentIDs = append(it.ParentIDs, raw)
 			}
 		}
-		if raw, err := json.Marshal(pn.ID); err == nil {
+		// 原语节点不能作为意图 parent（addOneIntent 只接受 fact/finding 锚点），
+		// 原语 ID 已写进 summary，血缘通过文字保留。
+		id, err := t.addOneIntent(it)
+		if err != nil {
+			return 0, "组合链未派：" + err.Error()
+		}
+		return id, fmt.Sprintf("已自动派组合链意图 #%d（%s×%s）：把两个已确认能力拼成一条更强的链。",
+			id, DimensionLabel(dim), PrimitiveLabel(r.prim))
+	}
+	return 0, ""
+}
+
+// ── finding×finding 级联（A+B→C）──────────────────────────────────
+//
+// 单 finding 续跳回答「这个洞下一步打什么」，finding×原语回答「这个洞配上
+// 已有能力能做什么」。还缺一层：**两个已确认漏洞相乘**——SSRF 已确认 + 内网
+// 侦察已确认 = 内网渗透链；越权已确认 + 上传已确认 = 后台 RCE。这里把
+// 「finding 维度 × finding 维度 → 攻击链」固化成确定性表，命中就派组合意图。
+type findingPairRule struct {
+	A, B    string // 两个 finding 维度
+	nextDim string
+	goal    string
+}
+
+var findingPairRules = []findingPairRule{
+	{dimSSRF, dimRecon, dimLateral, "SSRF 已确认 + 内网侦察已确认 → 打内网未授权组件，把 SSRF 升级成内网渗透"},
+	{dimAuthz, dimUpload, dimRCE, "越权已确认 + 上传已确认 → 用越权会话进后台复用上传点，落 WebShell 转 RCE"},
+	{dimInjection, dimDataExport, dimCredReuse, "注入已确认 + 取数已确认 → 从库内取凭据/配置，复用横向"},
+	{dimDataExport, dimAuthz, dimLateral, "信息泄露/未授权读已确认 + 越权已确认 → 用泄露的凭据/路径接管后台"},
+	{dimUpload, dimRCE, dimLateral, "上传已确认 + 命令执行已确认 → 巩固立足点并横向"},
+	{dimPrivesc, dimCredReuse, dimLateral, "提权已确认 + 凭据复用已确认 → 域内横向"},
+}
+
+// dispatchPairIntent 检查「新 finding × 已有 finding」能否拼成攻击链。返回
+// (intentID, note)；未命中返回 (0, "")。
+func (t *ToolSet) dispatchPairIntent(dim, name, summary string, assetIDs []int64, findingNodeID int64) (int64, string) {
+	if t == nil || t.ts == nil || dim == "" {
+		return 0, ""
+	}
+	nodes, err := t.ts.ListByKind(db.KindFinding, 100)
+	if err != nil || len(nodes) == 0 {
+		return 0, ""
+	}
+	// 按任务过滤 + 推断已有 finding 的维度（同维度只留最新一条）。
+	have := map[string]*db.Node{}
+	for _, n := range nodes {
+		if n.ID == findingNodeID {
+			continue // 跳过自己
+		}
+		if t.taskID > 0 && n.SourceTaskID > 0 && n.SourceTaskID != t.taskID {
+			continue
+		}
+		pl := decodeNodePayload(n)
+		d := inferDimension(textOf(pl["vulnclass"]) + " " + textOf(pl["name"]) + " " + textOf(pl["summary"]))
+		if d != "" && have[d] == nil {
+			have[d] = n
+		}
+	}
+	for _, r := range findingPairRules {
+		if r.A != dim && r.B != dim {
+			continue
+		}
+		other := r.A
+		if r.A == dim {
+			other = r.B
+		}
+		fn := have[other]
+		if fn == nil {
+			continue
+		}
+		label := strings.TrimSpace(name)
+		if label == "" {
+			label = trimForSummary(strings.TrimSpace(summary), 40)
+		}
+		sum := fmt.Sprintf("组合链：已确认「%s」+ 已有 finding #%d（%s）→ %s",
+			trimForSummary(label, 40), fn.ID, DimensionLabel(other), r.goal)
+		it := intentItem{Summary: sum, Dimension: r.nextDim, Priority: 9}
+		for _, id := range assetIDs {
+			if raw, err := json.Marshal(id); err == nil {
+				it.AssetIDs = append(it.AssetIDs, raw)
+			}
+		}
+		if findingNodeID > 0 {
+			if raw, err := json.Marshal(findingNodeID); err == nil {
+				it.ParentIDs = append(it.ParentIDs, raw)
+			}
+		}
+		if raw, err := json.Marshal(fn.ID); err == nil {
 			it.ParentIDs = append(it.ParentIDs, raw)
 		}
 		id, err := t.addOneIntent(it)
 		if err != nil {
-			return 0, ""
+			return 0, "finding 组合链未派：" + err.Error()
 		}
-		return id, fmt.Sprintf("已自动派组合链意图 #%d（%s×%s）：把两个已确认能力拼成一条更强的链。",
-			id, DimensionLabel(dim), PrimitiveLabel(r.prim))
+		return id, fmt.Sprintf("已自动派 finding 组合链意图 #%d（%s×%s）：两个已确认漏洞拼成一条攻击链。",
+			id, DimensionLabel(dim), DimensionLabel(other))
 	}
 	return 0, ""
 }

@@ -40,7 +40,10 @@ var dimensionInferRules = []struct {
 	dim string
 	kws []string
 }{
-	{dimPayment, []string{"支付", "改价", "回调", "结算", "资金", "退款", "payment", "checkout", "订单状态"}},
+	// payment 只收「动钱」的词。旧规则里的「回调」太泛——webhook/OAuth/异步通知
+	// 都会被判成 payment，导致覆盖矩阵把「资金面已测」算成已完成（任务 3 实测：
+	// 全程只做只读 GET，payment 却因意图文本里的「回调」被算作已覆盖）。
+	{dimPayment, []string{"支付", "改价", "金额", "充值", "提现", "订单", "红包", "余额", "优惠券", "退款", "结算", "下单", "领取", "核销", "payment", "checkout", "withdraw", "deposit"}},
 	{dimCredReuse, []string{"凭据", "口令", "密码", "复用", "ak/sk", "accesskey", "token", "credential", "login as"}},
 	{dimPrivesc, []string{"提权", "root", "sudo", "suid", "系统权限", "privesc"}},
 	{dimLateral, []string{"横向", "内网", "跳板", "lateral", "pivot"}},
@@ -126,7 +129,7 @@ var dimensionTips = map[string]string{
 	dimRCE:        "按组件指纹查 CVE 后实际触发；无组件线索就记录不适用。",
 	dimCredReuse:  "用已获凭据尝试同集群/同模板的登录与接口，先查锁定策略。",
 	dimDataExport: "对已证明可达的接口做最小只读取数证明，记录字段与条数。",
-	dimPayment:    "测金额/数量/优惠券/订单归属/回调验签/退款幂等，用沙箱或测试商户。",
+	dimPayment:    "测金额/数量/优惠券/订单归属/回调验签/退款幂等。**只读 GET 不算覆盖**：必须真发写请求（下单/领取/提现/改绑）验证金额篡改、负数、并发重复、状态机跳步、订单号 IDOR。",
 	dimPrivesc:    "从当前权限尝试提权路径，记录前置条件与验证结果。",
 	dimLateral:    "从当前立足点尝试横向可达性，只打已证明归属的网段。",
 	dimOther:      "无法归类的发现，人工复核。",

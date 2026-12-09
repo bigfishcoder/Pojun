@@ -228,7 +228,11 @@ func (t *ToolSet) listenerExec() actool.CoreTool {
 				return actool.Errorf("发送失败: " + err.Error()), nil
 			}
 			deadline := time.Now().Add(time.Duration(wait) * time.Millisecond)
+			// 输出上限：目标可能返回大文件/大目录列表，全量塞进对话会烧爆 token。
+			// 截断后提示用 webshell_read_file 或分页命令取剩余部分。
+			const maxExecOutput = 64 * 1024
 			var out []byte
+			truncated := false
 			for time.Now().Before(deadline) {
 				time.Sleep(100 * time.Millisecond)
 				data, next, err := listenerMgr.ReadOutput(name, sid, start)
@@ -236,9 +240,22 @@ func (t *ToolSet) listenerExec() actool.CoreTool {
 					break
 				}
 				if len(data) > 0 {
-					out = append(out, data...)
+					if len(out) < maxExecOutput {
+						take := len(data)
+						if len(out)+take > maxExecOutput {
+							take = maxExecOutput - len(out)
+							truncated = true
+						}
+						out = append(out, data[:take]...)
+					} else {
+						truncated = true
+					}
 					start = next
 				}
+			}
+			note := "output 是发送命令后 wait_ms 内的新增输出；命令无回显时可能是非交互 shell（试 bash -i 或 python pty 升级）。"
+			if truncated {
+				note += " 输出超过 64KB 已截断，剩余部分用分页命令（head/tail/sed -n）或 webshell_read_file 取。"
 			}
 			return jsonResult(map[string]any{
 				"name":       name,
@@ -246,7 +263,8 @@ func (t *ToolSet) listenerExec() actool.CoreTool {
 				"command":    cmd,
 				"output":     string(out),
 				"bytes":      len(out),
-				"note":       "output 是发送命令后 wait_ms 内的新增输出；命令无回显时可能是非交互 shell（试 bash -i 或 python pty 升级）。",
+				"truncated":  truncated,
+				"note":       note,
 			})
 		},
 	)

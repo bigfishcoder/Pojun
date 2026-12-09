@@ -590,6 +590,11 @@ const (
 	// IntentStopIdleStop 无增量自动收场：连续多轮零写回，提示后仍无产出。
 	// 与 timeout/max_turns 区分——这是「方向探到边界」的信号，规划者据此换角度。
 	IntentStopIdleStop = "idle_stop"
+	// IntentStopNoOutput 模型正常结束但零写回（没调工具或调了但没落任何 fact/
+	// asset/finding）。实测意图 #27：模型误判「会话没有提供工具」后 23 秒放弃，
+	// 引擎按 err==nil 标 done，planner 以为该方向已覆盖。零写回 ≠ 完成，降级
+	// exhausted 并落此码，让规划者看到「试过但没留下任何产出」。
+	IntentStopNoOutput = "no_output"
 	// IntentStopNetTransient 瞬时基础设施故障（LLM 端点 DNS 解析失败 / 连接拒绝）。
 	// 不是「这个方向打不动」，而是「此刻连不上模型」。带此前缀的 blocked 意图由
 	// 后台巡检在退避窗口后自动重开（见 server.startNetRetryLoop），并用

@@ -119,6 +119,9 @@ type Engine struct {
 	dropCnt  sync.Map // taskID -> *int64, running count of dropped (unpersistable) activity records
 	// autoTrack: taskID -> *autopilotTrack，自主推进看门狗的内存状态。
 	autoTrack sync.Map
+	// egressWarn: taskID -> int64 unix，上次「出口全熔断跳过」提示的时间戳。
+	// 门禁本身每轮都判，但活动流/日志限频，避免心跳轮刷屏。
+	egressWarn sync.Map
 
 	// deleteMu makes installing the delete barrier atomic with registering a new
 	// task operation. Once BeginDelete returns, every admitted writer is reflected
@@ -769,6 +772,69 @@ type steerHooks struct {
 // 闸挡的是「工具 → 空转 → 推 → 工具 → 空转」这种病态循环，别让它把意图预算耗光。
 const defaultEmptyTurnNudges = 2
 
+// thinkingLoopDetector 检测 thinking 里的模板循环：连续多轮 thinking 高度相似
+// 即判定模型在复述训练模板（"Let me look at the current state of the code..."）
+// 而不是推进任务。命中后经 steer 通道注入纠偏，让模型在下次工具调用前收到。
+//
+// 为什么需要它：repeatTracker 只拦「同名工具+相同入参」，而 thinking 循环的模型
+// 往往每轮调不同工具（或同一工具不同参数），工具层看起来正常，实际每轮都在烧
+// token 复述模板。实测 i19：连续 15 轮零写回，thinking 里同一段英文模板出现 6 次，
+// 中间夹着 "..." 和空 thinking——工具调用本身各不相同，repeatTracker 一次没触发。
+type thinkingLoopDetector struct {
+	mu     sync.Mutex
+	last   string
+	streak int
+	nudged int
+}
+
+const (
+	// thinkingLoopMinStreak 连续多少条相似 thinking 判定为循环。
+	thinkingLoopMinStreak = 3
+	// thinkingLoopMaxNudges 每条意图最多注入几次纠偏（防活锁：模型可能确实在
+	// 反复权衡同一件事，纠偏两次仍不改就交给 idle-stop 收场）。
+	thinkingLoopMaxNudges = 2
+	// thinkingLoopSampleLen 取 thinking 前 N 字节做指纹。模板循环的开头几乎
+	// 逐字相同，前 160 字节足够区分「模板」与「真实推演」。
+	thinkingLoopSampleLen = 160
+)
+
+// thinkingFingerprint 把 thinking 规范化成可比较的指纹：折叠空白、取前 N 字节。
+func thinkingFingerprint(text string) string {
+	t := strings.Join(strings.Fields(text), " ")
+	if len(t) > thinkingLoopSampleLen {
+		t = t[:thinkingLoopSampleLen]
+	}
+	return t
+}
+
+// observe 记录一条 thinking，返回是否应注入纠偏。
+func (d *thinkingLoopDetector) observe(text string) bool {
+	fp := thinkingFingerprint(text)
+	if fp == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if fp == d.last {
+		d.streak++
+	} else {
+		d.last = fp
+		d.streak = 1
+	}
+	if d.streak >= thinkingLoopMinStreak && d.nudged < thinkingLoopMaxNudges {
+		d.nudged++
+		d.streak = 0
+		return true
+	}
+	return false
+}
+
+// thinkingLoopText 是注入的纠偏指令。措辞要点：点破「这是模板不是思考」，
+// 给出可执行的替代动作（一句话目标→命令），并给收场出口（写回结论）。
+const thinkingLoopText = "【思考循环提醒】你最近几轮的 thinking 在重复同一段模板（如 \"Let me look at the current state of the code...\"），" +
+	"这不是在推进任务，是在烧预算。立即停止复述模板：用一句话写出「当前目标 → 下一条具体命令」，然后直接调用工具执行；" +
+	"若已无新步骤，用 record_fact 写回结论并收场。"
+
 // emptyTurnNudge 是空转回合注入的续跑指令。
 //
 // 这种回合在 harness 眼里是一次自然结束(stop_reason=end_turn 且无 tool_use)，五层
@@ -1154,6 +1220,26 @@ func plannerHeartbeatInterval(t *Task) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
+// egressHardBlocked 在「严格出口 + 池全熔断」时返回 true，并把原因限频写进
+// 活动流。此时目标请求必然失败（fail-closed，绝不直连），规划/派工继续跑只会
+// 烧 LLM token，所以调用方应跳过本轮——池恢复后心跳（≥10min）会自动续跑。
+func (e *Engine) egressHardBlocked(t *Task) bool {
+	if e == nil || e.m == nil || !e.m.EgressHardBlocked() {
+		return false
+	}
+	now := time.Now().Unix()
+	if v, ok := e.egressWarn.Load(t.ID); ok {
+		if last, _ := v.(int64); now-last < 600 {
+			return true
+		}
+	}
+	e.egressWarn.Store(t.ID, now)
+	log.Printf("[egress] task %s 严格出口下代理池全部熔断：暂停规划/派工，避免空烧 token（恢复上游后心跳自动续跑）", t.ID)
+	e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
+		Summary: "出口全部熔断（严格出口禁止直连）：已暂停规划与派工，恢复上游代理后自动继续"})
+	return true
+}
+
 // resetPlannerTimer 安全重臂一个可能已触发的 Timer(标准 Stop→drain→Reset 模式)。
 func resetPlannerTimer(timer *time.Timer, d time.Duration) {
 	if !timer.Stop() {
@@ -1253,6 +1339,9 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		if planner == nil {
 			return // idle until LLM configured
 		}
+		if e.egressHardBlocked(t) {
+			return // 出口全熔断：本轮不调 LLM，等心跳/恢复后重试
+		}
 		if e.IsPaused(t.ID) {
 			return // user-paused: don't plan
 		}
@@ -1279,6 +1368,11 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		// 还有 open/running 意图 → 保持 running、静默等待；意图已全部跑干 → 落 done。
 		// 整段纯 Go、不触发任何 LLM 调用，也不打规划轮 marker。
 		if open, err := t.Store.HasOpenGoal(); err == nil && !open {
+			// 已反证（challenge）与已自主裁决（abandon）的目标都不算「待推进」，
+			// 但也不能说成「已达成」：前者等人类资源，后者是 planner 自己判的技术
+			// 不可达。收尾文案按实际计数区分，避免把「2 met + 4 存疑」写成「目标已
+			// 全部达成」（任务 2，2026-12-09）。
+			_, _, challengedGoals, abandonedGoals := taskGoalProgress(t)
 			// 自主推进：目标虽然全达成，但只要还有可干的事（未测资产/高危未闭环/上一波有
 			// 新增事实），就先续杯加下一层目标、回到 planner——否则会走 goalless 分支直接
 			// 落 done。
@@ -1292,7 +1386,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				e.warnFindingsWithoutReport(t)
 				// 这条路径不走 settleTaskWithReason，此前只有 activity、没有进程日志：
 				// 事后无法区分「任务为什么结束」。补一条，与 [settle] 日志对齐。
-				log.Printf("[goalless] task %s 目标全达成且 frontier 已抽干，收尾落 done", t.ID)
+				log.Printf("[goalless] task %s 目标已全部了结（%d 个存疑待裁决，%d 个已自主裁决不可达成）且 frontier 已抽干，收尾落 done", t.ID, challengedGoals, abandonedGoals)
 				// frontier 抽干且无在跑意图 → 收尾。用 Guarded 版做 CAS，避免踩到并发的
 				// pause/delete/超时收尾的状态转换。
 				if won, err := e.m.SetTaskStatusGuarded(t.ID, "done"); err != nil {
@@ -1303,8 +1397,18 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 					if n := agent.KillJobsForTaskDir(filepath.Join(e.m.dir, "tasks", t.ID)); n > 0 {
 						log.Printf("[goalless] task %s 落 done 时清理后台作业 %d 个", t.ID, n)
 					}
-					e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
-						Summary: "目标已全部达成，直投意图已执行完毕，任务结束"})
+					summary := "目标已全部达成，直投意图已执行完毕，任务结束"
+					if challengedGoals > 0 || abandonedGoals > 0 {
+						var parts []string
+						if challengedGoals > 0 {
+							parts = append(parts, fmt.Sprintf("%d 个存疑待人类裁决", challengedGoals))
+						}
+						if abandonedGoals > 0 {
+							parts = append(parts, fmt.Sprintf("%d 个已自主裁决不可达成", abandonedGoals))
+						}
+						summary = fmt.Sprintf("目标已全部了结（%s），直投意图已执行完毕，任务结束", strings.Join(parts, "，"))
+					}
+					e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: summary})
 				}
 			}
 			return // goalless 分支永不进入 planner.Plan
@@ -1487,6 +1591,12 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 			}
 			continue // 任务已终态(done/failed/timeout):停止领取遗留意图,别在完成后空跑 frontier
 		}
+		if e.egressHardBlocked(t) {
+			if sleepCtx(ctx, 3*time.Second) {
+				return
+			}
+			continue // 出口全熔断：不领新意图，请求必然失败，白烧 token
+		}
 		if !e.beginTaskOperation(t.ID) {
 			return
 		}
@@ -1584,6 +1694,25 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		emit = func(a db.Activity) {
 			if a.Kind == "tool_result" && a.Detail != "" {
 				ledger.Add(a.Detail)
+			}
+			inner(a)
+		}
+	}
+	// thinking 循环检测：模型在长上下文里会滑回训练模板，thinking 反复复述同一段
+	// 英文（"Let me look at the current state of the code..."）。工具层看不出来
+	// （每轮工具可能不同，repeatTracker 不触发），只能从 thinking 事件检测。命中后
+	// 经 steer 通道注入纠偏，在下一次工具调用前送达（PreToolUse 会 block 该次调用
+	// 并把纠偏消息回传给模型）。
+	{
+		loopDet := &thinkingLoopDetector{}
+		inner := emit
+		emit = func(a db.Activity) {
+			if a.Kind == "thinking" && a.Detail != "" && loopDet.observe(a.Detail) {
+				if err := e.SteerWork(iid, thinkingLoopText); err != nil {
+					log.Printf("[thinking-loop %s] 纠偏入队失败: %v", label, err)
+				} else {
+					log.Printf("[thinking-loop %s] thinking 连续重复模板，已注入纠偏", label)
+				}
 			}
 			inner(a)
 		}
@@ -1811,6 +1940,15 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		state = "exhausted"
 		stopReason = db.IntentStopTimeout
 		log.Printf("[worker %s] intent %d 运行超时(exhausted)，收尾后写回 %s", name, intent.ID, wrote)
+	}
+	// 零写回的正常结束不是 done：模型可能因工具缺失/误判而放弃（实测意图 #27：
+	// 23 秒零工具零写回，模型说「会话没有提供工具」，引擎按 err==nil 标 done，
+	// planner 以为该方向已覆盖、不再重派）。零写回 = 没有任何可审计产出，降级
+	// exhausted 并落 no_output，让规划者看到「试过但没留下东西」再决定换角度。
+	if state == "done" && wrote.Total() == 0 {
+		state = "exhausted"
+		stopReason = db.IntentStopNoOutput
+		log.Printf("[worker %s] intent %d 正常结束但零写回，降级 exhausted(no_output)", name, intent.ID)
 	}
 	if state == "blocked" && isTaskLLMChainExhausted(err) {
 		_ = t.Store.SetIntentBlockedReason(intent.ID, db.IntentBlockedLLMQuota)

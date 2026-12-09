@@ -1,4 +1,4 @@
-﻿package server
+package server
 
 // WebShell agent 工具面的验收测试：哨兵命中/未命中两条路径 + 分块读。
 // 用一个「真执行」的 mock 一句话马（php 型：POST c=<cmd>，回显 stdout），
@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chu0119/pojun/config"
 	"github.com/chu0119/pojun/agent"
+	"github.com/chu0119/pojun/config"
 	"github.com/chu0119/pojun/db"
 	"github.com/chu0119/pojun/shellgen"
 	"github.com/chu0119/pojun/vault"
@@ -150,6 +150,9 @@ func TestWebshellAgentReadFile(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("需要 bash")
 	}
+	// WSL 的 bash 读不了 C:\... 临时文件路径（本机 LookPath 命中的就是 WSL），
+	// 该测试会把路径交给 bash 执行，必须跳过。
+	requireBashForServerWindowsPaths(t)
 	s, taskID := wsTestServer(t)
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -226,8 +229,9 @@ func wsFormValue(body, key string) string {
 
 // TestWebshellAgentFormEncoding 是 form 编码的回归测试。
 // 两个曾经的真 bug：
-//   1. {cmd} 不编码 → 命令里的 & 把 body 切成两个参数，后半截丢失
-//   2. {b64} 不编码 → base64 里的 + 被 form 解析成空格，解码直接失败
+//  1. {cmd} 不编码 → 命令里的 & 把 body 切成两个参数，后半截丢失
+//  2. {b64} 不编码 → base64 里的 + 被 form 解析成空格，解码直接失败
+//
 // 两者都只在「命令有特殊字符」时暴露，简单 id 命令永远测不出来。
 func TestWebshellAgentFormEncoding(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {

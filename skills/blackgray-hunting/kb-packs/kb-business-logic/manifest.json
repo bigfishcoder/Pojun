@@ -1,0 +1,15 @@
+{
+  "id": "kb-business-logic",
+  "name": "业务逻辑漏洞模式与验证要点",
+  "version": "1.0.0",
+  "schema": 1,
+  "license": "CC0-1.0（自写条目；参考来源仅链接）",
+  "review_status": "approved",
+  "sources": [
+    "https://portswigger.net/web-security/logic-flaws",
+    "https://owasp.org/www-project-web-security-testing-guide/",
+    "https://owasp.org/API-Security/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/"
+  ],
+  "entry_count": 12,
+  "sha256": "ed8b9990dad05b0b49c0bf425e78998476c369a659bfdf13f996bc925a1d49d1"
+}

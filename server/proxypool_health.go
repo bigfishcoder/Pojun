@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -34,6 +35,14 @@ func (m *Manager) StartProxyPoolHealthCheck() {
 		return
 	}
 	go func() {
+		// 启动即恢复本机 mihomo：容器/进程重启会杀掉内核子进程，而池条目仍指向
+		// 它的 loopback 端口；等常规巡检（90s 启动延迟 + 10min 间隔）意味着出口
+		// 最长断 11 分钟，严格出口下所有目标请求在这段时间必然失败。
+		if m.recoverLocalMihomo() {
+			// 启动时 syncBrowserMCPProxy 早于这里跑过，那时池还全熔断，browser MCP
+			// 拿到的是严格出口哨兵 http://127.0.0.1:1；内核恢复后必须重挂真出口。
+			m.syncBrowserMCPProxy()
+		}
 		// 启动延迟：避开进程刚起来的流量高峰，也给 hostd/traffic 代理留出时间。
 		time.Sleep(90 * time.Second)
 		for {
@@ -41,6 +50,61 @@ func (m *Manager) StartProxyPoolHealthCheck() {
 			time.Sleep(interval)
 		}
 	}()
+}
+
+// recoverLocalMihomo 在进程启动时检查池里由本平台拉起的 mihomo 条目
+//（name=mihomo-local 且是 loopback）：端口不通就用持久化配置立即拉起，并清除
+// 该条目的熔断状态——否则池仍把这条出口当死的，恢复也白恢复。
+// 只认 mihomo-local 这个名字，避免误把用户自建的本机代理（如 127.0.0.1:7890）
+// 当成内核去占用。
+func (m *Manager) recoverLocalMihomo() bool {
+	if m == nil || m.mihomo == nil || m.pg == nil {
+		return false
+	}
+	st := loadProxyPoolState(m.pg)
+	if !st.Enabled {
+		return false
+	}
+	recovered := false
+	for _, e := range st.Entries {
+		if !e.Enabled || e.Name != "mihomo-local" {
+			continue
+		}
+		u, err := url.Parse(e.URL)
+		if err != nil || u.Hostname() != "127.0.0.1" {
+			continue
+		}
+		port, _ := strconv.Atoi(u.Port())
+		if port <= 0 || localPortOpen(port) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		st, rerr := m.mihomo.RestartFromConfig(ctx, port)
+		cancel()
+		if rerr != nil {
+			log.Printf("[proxypool] 启动恢复 mihomo 失败（端口 %d）: %v", port, rerr)
+			continue
+		}
+		if st.Running {
+			log.Printf("[proxypool] 启动时本机内核未运行，已自动拉起 mihomo（端口 %d）", st.Port)
+			if m.traffic != nil {
+				m.traffic.ProxyPoolClearBreak(e.URL)
+				m.persistProxyBreaks()
+			}
+			recovered = true
+		}
+	}
+	return recovered
+}
+
+// localPortOpen 探测本机端口是否可连（几百毫秒级，仅启动时调用）。
+func localPortOpen(port int) bool {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 800*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // RunProxyPoolHealthCheck probes every enabled upstream once and melts down the
@@ -99,6 +163,10 @@ func (m *Manager) RunProxyPoolHealthCheck() {
 					log.Printf("[proxypool] 自动拉起 mihomo 失败: %v", rerr)
 				} else if st.Running {
 					log.Printf("[proxypool] 已自动拉起 mihomo（端口 %d），下一轮健康检查复验", st.Port)
+					// 内核回来了，但条目还带着刚才打上的熔断：不清掉的话池仍把这条
+					// 出口当死的，恢复后照样不选它。
+					m.traffic.ProxyPoolClearBreak(e.URL)
+					m.persistProxyBreaks()
 				}
 				break
 			}

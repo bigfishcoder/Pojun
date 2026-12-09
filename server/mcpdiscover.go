@@ -62,7 +62,15 @@ func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 
 // discoverAndCacheMCP connects to one MCP, lists its tools, and persists the tool
 // names to mcp_tools_cache so the UI shows them without a live connection.
-func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error {
+//
+// A failed probe records a 10-minute cooldown. A literal user retry — adding or
+// refreshing the server from the UI — must not be short-circuited by that
+// cooldown, otherwise the card just keeps showing the old error even after the
+// user fixes the endpoint (e.g. starting Burp and enabling its MCP listener).
+func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer, manual ...bool) error {
+	if len(manual) > 0 && manual[0] && m != nil {
+		clearMCPFailure(m.Name)
+	}
 	start := time.Now()
 	cl, err := connectMCP(ctx, m)
 	if err != nil {
@@ -153,6 +161,14 @@ var (
 	mcpURLUserInfoRe = regexp.MustCompile(`(?i)(https?://)[^/\s@]+@`)
 	mcpURLQueryRe    = regexp.MustCompile(`\?[^\s"']+`)
 )
+
+// redactMCPURL strips userinfo and query string from a URL before it is echoed
+// into UI text. Same policy as redactMCPError, for the URL itself rather than an
+// error string: `?token=…` must not end up in a toast.
+func redactMCPURL(raw string) string {
+	raw = mcpURLUserInfoRe.ReplaceAllString(raw, "${1}***@")
+	return mcpURLQueryRe.ReplaceAllString(raw, "?***")
+}
 
 // redactMCPError makes an MCP error safe to persist and show in the UI:
 //   - env values (API keys / headers) are replaced with ***;

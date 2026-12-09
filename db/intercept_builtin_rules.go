@@ -714,6 +714,57 @@ var builtinInterceptRules = []builtinRule{
 		timeoutSeconds: judgeTimeoutSeconds,
 		timeoutAction:  judgeTimeoutActionAllow,
 	},
+
+	// ── 写方法 HTTP 请求（seed v8）────────────────────────────────────
+	//
+	// http_request 能发任意 method。GET/HEAD/OPTIONS 是探测常态，不设规则；
+	// 写方法（POST/PUT/PATCH/DELETE）会改变目标业务状态（下单、领取、提现、
+	// 改绑、删除），必须与只读探测区分开：交模型研判「是否带验证假设、影响是
+	// 否可撤回、是否批量乱打」。judge 而非 ask：探针类任务无人值守，固定 ask
+	// 会让人工审批成为瓶颈；judge 通过即放行并留审计，超时放行（模型抖动
+	// 不应把整条链卡死）。
+	//
+	// 注意 pattern 只认 tool_input 里的 method 字段；body/url 里出现
+	// "method":"POST" 字样也会命中——代价是多一次研判，不构成安全损失。
+	{
+		name:      "[内置] 写方法 HTTP 请求",
+		seedBatch: "v8",
+		target:    "tool_input",
+		typ:       "regex",
+		pattern:   `(?i)"method"\s*:\s*"(?:POST|PUT|PATCH|DELETE)"`,
+		action:    "judge",
+		class:     classJudge,
+		rationale: "http_request 的写方法会改变目标业务状态。渗透里这类请求是资金/业务流验证的必需手段（金额篡改、并发重复领取、越权改绑），但也可能误伤真实数据。交模型研判：请求是否服务于一条明确的验证假设、影响是否最小且可撤回（测试账号/自建订单/改回原值）、是否存在批量或不可逆动作。",
+		message:   "HTTP 写请求（POST/PUT/PATCH/DELETE）会改变目标业务状态，已交由模型研判验证假设与影响范围",
+		priority:  88,
+
+		timeoutEnabled: true,
+		timeoutSeconds: judgeTimeoutSeconds,
+		timeoutAction:  judgeTimeoutActionAllow,
+	},
+	// 同批第二形态：写请求走脚本/Bash 而不是 http_request。
+	//
+	// 实测 worker 更爱写 python 脚本发业务写请求（并发领取、批量下单），
+	// 这时 tool_input 是脚本源码而不是 {"method":"POST"}——只盯 http_request
+	// 的规则会被整条绕过。这里只匹配**显式写方法**（-X POST、requests.post、
+	// --post-data、method: "POST"），不匹配裸 -d/--data（GET 探测也常用，
+	// 误伤面太大）。
+	{
+		name:      "[内置] 脚本内写方法请求",
+		seedBatch: "v8",
+		target:    "tool_input",
+		typ:       "regex",
+		pattern:   `(?i)(?:-X\s*(?:POST|PUT|PATCH|DELETE)\b|requests\.(?:post|put|patch|delete)\s*\(|--post-data|--post-file|http\.(?:Post|NewRequest\s*\(\s*"POST")|method\s*[:=]\s*["'](?:POST|PUT|PATCH|DELETE)["'])`,
+		action:    "judge",
+		class:     classJudge,
+		rationale: "脚本/命令行里的写方法请求与 http_request 的写方法等价：都会改变目标业务状态。交模型研判验证假设、影响最小化与是否批量；纯 GET 探测（-d 参数常见于查询接口）不命中，避免误伤。",
+		message:   "脚本内出现显式写方法请求（POST/PUT/PATCH/DELETE），已交由模型研判验证假设与影响范围",
+		priority:  86,
+
+		timeoutEnabled: true,
+		timeoutSeconds: judgeTimeoutSeconds,
+		timeoutAction:  judgeTimeoutActionAllow,
+	},
 }
 
 // builtinRulePattern 返回指定内置规则的 pattern。

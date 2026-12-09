@@ -52,7 +52,7 @@ func (t *ToolSet) manageAttackTree() actool.CoreTool {
 			"parent_id":        idp("父节点 id（create 可选；建立 enables 前置关系）"),
 			"title":            str("节点标题：一条可证伪的攻击假设（create 必填）"),
 			"tier":             str("crown / core / outer，默认 outer"),
-			"surface":          str("management / data / internal / external"),
+			"surface":          str("management / data / internal / external / mechanism（机制假设：系统某条隐含规则或信任关系的模型，如权限判定、状态机、租户隔离、缓存键拼接）"),
 			"logic":            str("AND（需全部前置）/ OR（任一前置即可），默认 OR"),
 			"hypothesis":       str("假设：依据哪条事实推出这条路径"),
 			"success_criteria": str("达成判据：拿到什么算成功"),
@@ -162,10 +162,14 @@ func (t *ToolSet) createAttackNode(title string, parentID int64, tier, surface, 
 		_ = t.ts.MergeNodePayload(id, map[string]any{"parent_id": parentID})
 		_ = t.ts.Link(parentID, db.RelEnables, id)
 	}
+	note := "下一步用 transition 迁到 active，并给它派 add_intent(attack_node_id=本 id)"
+	if strings.EqualFold(strings.TrimSpace(surface), "mechanism") {
+		note += "；机制节点：按四类边界派生探测意图（参数边界 0/负数/超长/类型混淆、身份边界 A/B/无 token/降权、状态边界 前后态/重放/并发、时间边界 过期/窗口/竞态），每条一个意图，summary 写清验证哪条机制假设"
+	}
 	return jsonResult(map[string]any{
 		"node_id": id, "tier": tier, "roi": roi, "priority": priority,
 		"state": db.StateAttackProposed,
-		"note":  "下一步用 transition 迁到 active，并给它派 add_intent(attack_node_id=本 id)",
+		"note":  note,
 	})
 }
 
@@ -287,7 +291,8 @@ func (t *ToolSet) registerPrimitive() actool.CoreTool {
 			}
 			if pt == PrimReverseSpec && strings.TrimSpace(a.Spec) == "" {
 				return warErrf("reverse_spec 必须给 spec：接口路径/方法/签名算法/参数模板，" +
-					"没有可执行规范就不叫逆向成果"), nil
+					"没有可执行规范就不叫逆向成果。" +
+					`最小示例：spec="POST /api/order/list | sign=md5(sorted(params)+ts+secret) | 参数: page,size,status | 头: x-token"`), nil
 			}
 			if a.SourceNodeID > 0 {
 				sn, err := t.ts.GetNode(a.SourceNodeID)

@@ -411,15 +411,37 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		}
 	}
 	// Seed the traffic host tools so they're bindable per-agent like built-ins.
-	// Default binding = worker (preserves prior behavior). Their runtime availability
-	// is still gated by the global capture switch (hostTools() returns them only when
-	// capture is on), so an off-capture binding simply never surfaces the tool.
-	trafficAgents, _ := json.Marshal([]string{"worker"})
+	// Default binding = worker + planner (v6.3): planner 需要读原始请求/响应片段
+	// 来判断「这个响应结构到底能不能拼成链」，只看 fact 摘要会丢掉真实手感。
+	// Their runtime availability is still gated by the global capture switch
+	// (hostTools() returns them only when capture is on), so an off-capture binding
+	// simply never surfaces the tool.
+	trafficAgents, _ := json.Marshal([]string{"worker", "planner"})
 	for _, t := range traffic.SeedToolMetas() {
 		schema, _ := json.Marshal(t.InputSchema())
 		if err := pg.SeedTool(t.Name(), t.Description(), schema, trafficAgents); err != nil {
 			log.Printf("[tools] seed %s 失败: %v", t.Name(), err)
 		}
+	}
+	// 老库补绑（SeedTool 只插不改）：已有安装的 traffic 行 agents 里没有 planner，
+	// 必须按名补绑一次，否则升级后 planner 仍看不到流量工具。
+	for _, key := range []string{"traffic_search", "traffic_get", "traffic_blob"} {
+		if err := pg.AddAgentToToolBinding("planner", []string{key}); err != nil {
+			log.Printf("[tools] planner 绑定 %s 失败: %v", key, err)
+		}
+	}
+	// 角色级模型绑定可观测（v6.3）：planner 用强模型、worker 用快模型时，启动日志
+	// 要能一眼看出每个角色实际跑在哪个 profile 上（绑定优先于任务链；未绑定的
+	// 角色走任务链/全局，不在此列）。
+	if rows, err := pg.Query(`SELECT key, llm_profile_id FROM agents WHERE llm_profile_id IS NOT NULL ORDER BY key`); err == nil {
+		for rows.Next() {
+			var key string
+			var id int64
+			if rows.Scan(&key, &id) == nil {
+				log.Printf("[llm] 角色 %s 绑定 profile #%d（独立于任务链）", key, id)
+			}
+		}
+		rows.Close()
 	}
 	// bashInteractiveShellNote is appended to Bash's description ONLY for agents whose
 	// interactive_shell is on, so Bash points at shell_open for interactive programs

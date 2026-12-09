@@ -4,6 +4,43 @@
 
 ## [Unreleased]
 
+### 新增：planner 问题层战略记忆（v6：异常账本 / 机制模型 / 根因账本）
+
+- **异常账本**：`record_fact` 新增 `anomaly`/`explains` 字段。worker 把"说不通"
+  的观察（响应差异/时序差/版本与行为不符/只在特定路径出现的特征）标成异常；
+  规划者态势 P0 新增「异常」块（预算不可裁剪，与跳板/阻断同级），未被 `explains`
+  关闭的异常每轮必显，逼 planner 归因或派有界验证意图；验证完成后由新 fact 的
+  `explains=[id]` 关闭，闭环。异常此前只能烂在 fact 文本里，是原创问题的主要原料。
+- **机制模型**：`manage_attack_tree` 的 `surface` 新增 `mechanism` 语义（系统隐含
+  规则/信任关系假设，如权限判定、状态机、租户隔离）；攻击树摘要对机制节点打
+  `[机制]` 标记；planner 提示词新增四类边界探测纪律（参数/身份/状态/时间）。
+- **根因账本**：`report_finding` 新增可选 `root_cause_class`（六类设计缺陷：
+  input_validation/authz_model/state_machine/race/trust_boundary/config），显式
+  优先、缺省按类别/名称/摘要推断，写入 finding 节点 payload；规划者态势 P1 新增
+  「根因」块（类×次数 + 「单面,可跨面」提示）；变体派发新增第三层邻近「同根因
+  跨面」（同任务同根域、尚未被 finding 覆盖的服务资产），从几何邻近扩到因果邻近。
+- 三块均为 payload 扩展，不动表结构、零迁移；历史 finding 用推断兜底聚合。
+
+### 新增：L1 目标反证 + L5 方法创新（v6.1）
+
+- **目标反证 `challenge_goal`（L1 认知突破）**：planner 的第三个合法出口。当目标
+  定义与证据冲突（不可达成/判据写错/与约束互斥）时，提交 `reason + evidence_ids +
+  exhausted_paths + 建议修正`；目标 payload 打 `challenge` 标记、黑板目标行显示
+  「⚠存疑」，planner 不再为它派意图，等待人类修改/删除目标（编辑目标后 payload
+  重写、标记自动消失）。硬校验：证据 ≥1 条（fact/finding/failed|pruned 攻击树节点）、
+  同一目标只接受一次、已 met 目标拒绝。`goal_met` 仍拒绝未达成目标，`autopilot`
+  新增「全部存疑」合法收场条件，硬底线新增同一例外。总览目标卡片显示「存疑」徽标。
+- **技术手法库 `register_technique` / `search_techniques`（L5 方法创新）**：把成功
+  利用抽象成可迁移单步方法（name/applicable_when/steps/payload_template/
+  success_signal/techs + 来源 fact/finding），同任务同名合并；planner/worker 派单前
+  检索、成功后沉淀；态势 P1 新增「手法」块。
+- **脚本台账 `list_scripts` + `save_script` 扩展**：`save_script` 新增 `purpose`/
+  `params` 并写 `<name>.meta.json` sidecar；`list_scripts` 列出脚本库；planner 索引
+  新增「脚本库」行，worker 启动态带脚本清单——先复用再新写，同一脚本用第二次即
+  参数化成通用脚本。
+- 工具注册进 PlannerTools / WorkerTools / MainAgentTools 三张清单（BuiltinToolSeeds
+  自动展开）；目标反证 DTO/前端类型同步，`go build`/`tsc` 均通过。
+
 ## [0.4.130] - 2026-12-04
 
 ### 修复与加固：一键安装全链路（用户反馈批）
